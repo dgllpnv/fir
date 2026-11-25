@@ -61,3 +61,20 @@ export const Uuid = z.string().uuid()
 
 export const Erro = z.object({ codigo: z.string(), mensagem: z.string() })
 export type Erro = z.infer<typeof Erro>
+
+/**
+ * A unidade do MedX que mede o faturamento lido, e desde quando ela vale
+ * (spec `medx-o-que-e-desta-clinica` R6, NG-4): vai junto do selo "lido do
+ * MedX". Trocar a unidade é correção de configuração e recalcula TODOS os
+ * meses; quem olha um mês fechado precisa saber qual unidade o mede. Não é
+ * monetário: atravessa sem `valores`.
+ */
+export const UnidadeDoMedxNoSelo = z
+  .object({
+    /** O nome da unidade como a escolha o gravou. `null` se o MedX não deu nome. */
+    nome: z.string().nullable(),
+    /** Quando a escolha ativa foi gravada. */
+    desde: z.string().datetime(),
+  })
+  .strict()
+export type UnidadeDoMedxNoSelo = z.infer<typeof UnidadeDoMedxNoSelo>

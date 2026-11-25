@@ -100,6 +100,29 @@ export async function apagarMovimentosDeEstoqueDeTeste(
 }
 
 /**
+ * Apaga os ALERTAS DO MEDX (0122) de uma clínica de teste, ou os que um
+ * operador de teste viu. Mesma forma das de cima: o alerta só sai pela
+ * retenção (90 dias depois de visto, gatilho `alerta_do_medx_so_sai_pela_retencao`),
+ * e precisar desligar o gatilho aqui é a prova de que ele funciona.
+ */
+export async function apagarAlertasDoMedxDeTeste(
+  cliente: pg.Client,
+  coluna: 'clinica_id' | 'visto_por',
+  id: string,
+): Promise<void> {
+  await cliente.query('BEGIN')
+  try {
+    await cliente.query('ALTER TABLE alertas_do_medx DISABLE TRIGGER alerta_do_medx_so_sai_pela_retencao')
+    await cliente.query(`DELETE FROM alertas_do_medx WHERE ${coluna} = $1`, [id])
+    await cliente.query('ALTER TABLE alertas_do_medx ENABLE TRIGGER alerta_do_medx_so_sai_pela_retencao')
+    await cliente.query('COMMIT')
+  } catch (e) {
+    await cliente.query('ROLLBACK')
+    throw e
+  }
+}
+
+/**
  * Apaga os PAGAMENTOS DE CONTA DESFEITOS de uma clínica de teste (0040).
  *
  * Mesma forma de `apagarMovimentosDeEstoqueDeTeste`: append-only nas duas
@@ -188,6 +211,8 @@ export async function apagarOperadorDeTeste(cliente: pg.Client, operadorId: stri
     )
   ).rows[0]?.id
   await cliente.query('DELETE FROM sessoes_de_operador WHERE operador_id = $1', [operadorId])
+  // O alerta do MedX que ele marcou como visto (0122) aponta para ele.
+  await apagarAlertasDoMedxDeTeste(cliente, 'visto_por', operadorId)
   await cliente.query('BEGIN')
   try {
     await cliente.query(
@@ -313,6 +338,10 @@ const EM_ORDEM_DE_APAGAR = [
   'contado_na_contagem',
   'itens_da_contagem',
   'contagens_de_estoque',
+  // Os cartões em revisão (0118) apontam para `tarefas`, `pessoas` e para a
+  // escolha errada; vêm antes das três.
+  'cartoes_em_revisao_do_medx',
+  'escolhas_erradas_do_medx',
   // A agenda externa (0037). O vínculo aponta para `tarefas`, então vem antes.
   'compromissos_externos',
   'tarefas',
@@ -377,6 +406,12 @@ const EM_ORDEM_DE_APAGAR = [
   'ciclos_da_agenda_externa',
   'leituras_de_faturamento_externo',
   'historico_de_faturamento_externo',
+  // O MedX por grupo (0116): a supressão aponta para `pacientes`; as outras,
+  // só para a clínica.
+  'catalogo_do_teste',
+  'posse_de_agendamento_externo',
+  'escolhas_inativas_do_medx',
+  'supressoes_de_agenda_externa',
   'integracoes_da_clinica',
   'pacientes_externos',
   'pacientes',
@@ -412,6 +447,7 @@ export async function apagarClinicaDeTeste(cliente: pg.Client, clinicaId: string
   await apagarMovimentosDeEstoqueDeTeste(cliente, clinicaId)
   // ANTES do laço também: aponta para `contas_a_pagar` e `pessoas`.
   await apagarPagamentosDesfeitosDeTeste(cliente, clinicaId)
+  await apagarAlertasDoMedxDeTeste(cliente, 'clinica_id', clinicaId)
   // ANTES do laço: aponta para `kpis`.
   await apagarFotografiasDeKpiDeTeste(cliente, clinicaId)
   // ANTES do laço: aponta para `pacientes` e para a linha da trilha.

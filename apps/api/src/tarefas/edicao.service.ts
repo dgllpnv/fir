@@ -389,100 +389,118 @@ export class EdicaoDeTarefasService {
     const motivo = motivoDaAcao(ator, quem.motivo)
     return this.banco.naClinica(clinicaId, ator, async (c) => {
       await declararMotivo(c, motivo)
-      // `carregar` já trava a tarefa (FOR UPDATE): duas exclusões simultâneas
-      // se enfileiram, e a segunda vê `excluida_em` e dá 404 (I2').
-      const t = await carregar(c, clinicaId, id)
-      // O programa de origem também, ANTES de ler o efeito: `efeitoDaExclusao`
-      // decide "há outros pagamentos?" por leitura, e uma cobrança do programa
-      // gravada entre a leitura e o `UPDATE programas` passaria despercebida e
-      // o programa seria encerrado com dinheiro vivo nele. O `FOR UPDATE` conflita
-      // com o `FOR KEY SHARE` que o INSERT em `recebimentos` (FK `programa_id`)
-      // toma: a cobrança espera esta transação, ou é vista por ela.
-      await c.query(
-        'SELECT id FROM programas WHERE tarefa_de_origem_id = $1 AND excluido_em IS NULL FOR UPDATE',
-        [id],
-      )
-      // O responsável NÃO exclui: ele conserta o que vai executar, e não apaga
-      // o que outra pessoa pediu.
-      exigirAutorizacao(podeExcluir(t, autor))
-      // A tarefa "Lançar [KPI]" só sai arquivando o KPI (T3).
-      await recusarSeForDeLancamento(c, clinicaId, id)
-
-      /**
-       * **EXCLUIR UMA SESSÃO É RECUSADO** (decisão P-6 do épico 5).
-       *
-       * Apagar a sessão 5/12 abre buraco na numeração, e a numeração é o que a
-       * reprogramação usa para saber o que vem depois: com 5 ausente, a 6 em
-       * diante seriam recalculadas a partir de uma distância errada, e a série
-       * inteira escorregaria sem nenhum erro na tela.
-       *
-       * A mensagem dá as DUAS saídas que existem, em português de balcão.
-       */
-      if (ehSessao(t)) throw new ConflictException(SESSAO_NAO_SE_EXCLUI)
-
-      const efeito = await efeitoDaExclusao(c, id)
-      if (efeito.temPagamento || efeito.programas.length > 0) {
-        // Excluir tarefa com dinheiro ESTORNA o dinheiro: é a mesma permissão de
-        // quem registra o recebimento. `podeExcluir` (acima) só diz se a pessoa
-        // pode mexer na tarefa; não diz se pode mexer no caixa.
-        if (!quem.podeReceber) {
-          throw new ForbiddenException(
-            efeito.temPagamento
-              ? 'Esta tarefa tem um pagamento registrado. Quem exclui precisa da permissão de receber, porque o pagamento será estornado. Peça a quem tem essa permissão.'
-              : 'Esta tarefa gerou um programa. Quem exclui precisa da permissão de receber, porque o programa será encerrado junto com o orçamento. Peça a quem tem essa permissão.',
-          )
-        }
-        if (efeito.outrosPagamentosDoPrograma) {
-          throw new ConflictException(
-            mensagemDeOutrosPagamentos(efeito.outrosAvulsos, efeito.outrosEmbutidos),
-          )
-        }
-        // Soft delete, nunca DELETE (regra 20): a trilha registra quem estornou.
-        await c.query(
-          'UPDATE recebimentos SET estornado_em = now() WHERE id = ANY($1::uuid[]) AND estornado_em IS NULL',
-          [efeito.recebimentos],
-        )
-        // A tarefa "Pagamento de orçamento" só existe para dar linha do tempo
-        // ao dinheiro estornado, como em RecebimentosService.estornar.
-        if (efeito.companheiras.length > 0) {
-          await c.query('UPDATE tarefas SET excluida_em = now() WHERE id = ANY($1::uuid[])', [
-            efeito.companheiras,
-          ])
-        }
-        if (efeito.programas.length > 0) {
-          // ARQUIVA, nunca apaga: mesma semântica de ProgramasService.encerrar
-          // (sessões feitas e baixas de estoque ficam; as abertas são
-          // canceladas). Nenhum movimento de estoque é tocado: o consumo
-          // aconteceu, e a regra 12 só pede compensação em reabertura de sessão.
-          await c.query(
-            `UPDATE programas
-                SET situacao = 'encerrado', encerrado_em = now(), motivo_encerramento = $2
-              WHERE id = ANY($1::uuid[]) AND situacao = 'ativo'`,
-            [efeito.programas, 'Tarefa de origem excluída'],
-          )
-          await c.query(
-            `UPDATE tarefas SET status = 'cancelada', obs = $2
-              WHERE programa_id = ANY($1::uuid[]) AND status = 'aberta' AND excluida_em IS NULL
-                AND id <> $3`,
-            [efeito.programas, 'Programa encerrado', id],
-          )
-        }
-      }
-
-      const ids = [id]
-      if (serie && t.serieId !== null) {
-        // As ocorrências alcançadas estão ABERTAS, logo nenhuma delas tem
-        // recebimento vivo — recebimento só nasce ao concluir.
-        const r = await c.query<{ id: string }>(
-          `UPDATE tarefas SET excluida_em = now() WHERE ${ALCANCE_DA_SERIE} RETURNING id`,
-          [t.serieId, t.id, t.prazo],
-        )
-        ids.push(...r.rows.map((x) => x.id))
-      }
-      await c.query('UPDATE tarefas SET excluida_em = now() WHERE id = $1', [id])
-      return { id, ids }
+      return excluirNaTransacao(c, clinicaId, autor, id, serie, quem.podeReceber)
     })
   }
+}
+
+/**
+ * O CAMINHO ÚNICO de excluir uma tarefa, dentro de uma transação que já fixou
+ * a clínica e o motivo. `EdicaoDeTarefasService.excluir` é a rota de sempre; a
+ * revisão da agenda do MedX (cartões em revisão, "saíram do filtro") exclui
+ * por aqui, na MESMA transação em que grava a decisão — uma segunda regra de
+ * exclusão seria a que esquece o estorno ou a sessão.
+ */
+export async function excluirNaTransacao(
+  c: pg.PoolClient,
+  clinicaId: ClinicaId,
+  autor: LeitorDaRequisicao,
+  id: string,
+  serie: boolean,
+  podeReceber: boolean,
+): Promise<ExclusaoDeTarefa> {
+  // `carregar` já trava a tarefa (FOR UPDATE): duas exclusões simultâneas
+  // se enfileiram, e a segunda vê `excluida_em` e dá 404 (I2').
+  const t = await carregar(c, clinicaId, id)
+  // O programa de origem também, ANTES de ler o efeito: `efeitoDaExclusao`
+  // decide "há outros pagamentos?" por leitura, e uma cobrança do programa
+  // gravada entre a leitura e o `UPDATE programas` passaria despercebida e
+  // o programa seria encerrado com dinheiro vivo nele. O `FOR UPDATE` conflita
+  // com o `FOR KEY SHARE` que o INSERT em `recebimentos` (FK `programa_id`)
+  // toma: a cobrança espera esta transação, ou é vista por ela.
+  await c.query(
+    'SELECT id FROM programas WHERE tarefa_de_origem_id = $1 AND excluido_em IS NULL FOR UPDATE',
+    [id],
+  )
+  // O responsável NÃO exclui: ele conserta o que vai executar, e não apaga
+  // o que outra pessoa pediu.
+  exigirAutorizacao(podeExcluir(t, autor))
+  // A tarefa "Lançar [KPI]" só sai arquivando o KPI (T3).
+  await recusarSeForDeLancamento(c, clinicaId, id)
+
+  /**
+   * **EXCLUIR UMA SESSÃO É RECUSADO** (decisão P-6 do épico 5).
+   *
+   * Apagar a sessão 5/12 abre buraco na numeração, e a numeração é o que a
+   * reprogramação usa para saber o que vem depois: com 5 ausente, a 6 em
+   * diante seriam recalculadas a partir de uma distância errada, e a série
+   * inteira escorregaria sem nenhum erro na tela.
+   *
+   * A mensagem dá as DUAS saídas que existem, em português de balcão.
+   */
+  if (ehSessao(t)) throw new ConflictException(SESSAO_NAO_SE_EXCLUI)
+
+  const efeito = await efeitoDaExclusao(c, id)
+  if (efeito.temPagamento || efeito.programas.length > 0) {
+    // Excluir tarefa com dinheiro ESTORNA o dinheiro: é a mesma permissão de
+    // quem registra o recebimento. `podeExcluir` (acima) só diz se a pessoa
+    // pode mexer na tarefa; não diz se pode mexer no caixa.
+    if (!podeReceber) {
+      throw new ForbiddenException(
+        efeito.temPagamento
+          ? 'Esta tarefa tem um pagamento registrado. Quem exclui precisa da permissão de receber, porque o pagamento será estornado. Peça a quem tem essa permissão.'
+          : 'Esta tarefa gerou um programa. Quem exclui precisa da permissão de receber, porque o programa será encerrado junto com o orçamento. Peça a quem tem essa permissão.',
+      )
+    }
+    if (efeito.outrosPagamentosDoPrograma) {
+      throw new ConflictException(
+        mensagemDeOutrosPagamentos(efeito.outrosAvulsos, efeito.outrosEmbutidos),
+      )
+    }
+    // Soft delete, nunca DELETE (regra 20): a trilha registra quem estornou.
+    await c.query(
+      'UPDATE recebimentos SET estornado_em = now() WHERE id = ANY($1::uuid[]) AND estornado_em IS NULL',
+      [efeito.recebimentos],
+    )
+    // A tarefa "Pagamento de orçamento" só existe para dar linha do tempo
+    // ao dinheiro estornado, como em RecebimentosService.estornar.
+    if (efeito.companheiras.length > 0) {
+      await c.query('UPDATE tarefas SET excluida_em = now() WHERE id = ANY($1::uuid[])', [
+        efeito.companheiras,
+      ])
+    }
+    if (efeito.programas.length > 0) {
+      // ARQUIVA, nunca apaga: mesma semântica de ProgramasService.encerrar
+      // (sessões feitas e baixas de estoque ficam; as abertas são
+      // canceladas). Nenhum movimento de estoque é tocado: o consumo
+      // aconteceu, e a regra 12 só pede compensação em reabertura de sessão.
+      await c.query(
+        `UPDATE programas
+            SET situacao = 'encerrado', encerrado_em = now(), motivo_encerramento = $2
+          WHERE id = ANY($1::uuid[]) AND situacao = 'ativo'`,
+        [efeito.programas, 'Tarefa de origem excluída'],
+      )
+      await c.query(
+        `UPDATE tarefas SET status = 'cancelada', obs = $2
+          WHERE programa_id = ANY($1::uuid[]) AND status = 'aberta' AND excluida_em IS NULL
+            AND id <> $3`,
+        [efeito.programas, 'Programa encerrado', id],
+      )
+    }
+  }
+
+  const ids = [id]
+  if (serie && t.serieId !== null) {
+    // As ocorrências alcançadas estão ABERTAS, logo nenhuma delas tem
+    // recebimento vivo — recebimento só nasce ao concluir.
+    const r = await c.query<{ id: string }>(
+      `UPDATE tarefas SET excluida_em = now() WHERE ${ALCANCE_DA_SERIE} RETURNING id`,
+      [t.serieId, t.id, t.prazo],
+    )
+    ids.push(...r.rows.map((x) => x.id))
+  }
+  await c.query('UPDATE tarefas SET excluida_em = now() WHERE id = $1', [id])
+  return { id, ids }
 }
 
 export type EfeitoDaExclusao = {

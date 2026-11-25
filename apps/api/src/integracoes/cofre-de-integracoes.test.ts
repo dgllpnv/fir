@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AberturaDeIntegracoes,
+  ImpressoesDeIntegracoes,
   SeloDeIntegracoes,
   gerarParDeChavesDeIntegracoes,
 } from './cofre-de-integracoes'
@@ -8,6 +9,9 @@ import {
 const A = '11111111-1111-4111-8111-111111111111'
 const B = '22222222-2222-4222-8222-222222222222'
 const TOKEN = 'medx_tok_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+const CONTA_X = '33333333-3333-4333-8333-333333333333'
+const CONTA_Y = '44444444-4444-4444-8444-444444444444'
+const PEPPER = 'pepper-de-teste-com-mais-de-32-caracteres-xx'
 
 function cofre() {
   const par = gerarParDeChavesDeIntegracoes()
@@ -42,6 +46,16 @@ describe('cofre das integrações (gate S-2, S-3, S-6)', () => {
     expect(abertura.abrir(A, 'medx', Buffer.alloc(10), s.versao)).toBeNull()
   })
 
+  it('o worker sela de novo para OUTRA clínica da conta (SG-10): abre só com o AAD dela', () => {
+    const { selo, abertura } = cofre()
+    const daA = selo.selar(A, 'medx', TOKEN)
+    const chave = abertura.abrir(A, 'medx', daA.cifrado, daA.versao)!
+    const daB = abertura.selar(B, 'medx', chave)
+    expect(daB.cifrado.includes(Buffer.from(TOKEN))).toBe(false)
+    expect(abertura.abrir(B, 'medx', daB.cifrado, daB.versao)).toBe(TOKEN)
+    expect(abertura.abrir(A, 'medx', daB.cifrado, daB.versao)).toBeNull()
+  })
+
   it('outra chave privada não abre', () => {
     const { selo } = cofre()
     const outra = cofre().abertura
@@ -74,16 +88,28 @@ describe('cofre das integrações (gate S-2, S-3, S-6)', () => {
 describe('ids opacos e referência selada (agenda do MedX, B.0, B.4)', () => {
   const a = new AberturaDeIntegracoes({ chavePrivada: gerarParDeChavesDeIntegracoes().privada })
 
-  it('o id opaco é estável, tem forma fixa e separa clínica, tipo e id', () => {
-    const x = a.idOpaco(A, 'medx', 'agendamento', '-17')
+  it('o id opaco é estável, tem forma fixa e separa clínica, conta, tipo e id (R8)', () => {
+    const x = a.idOpaco(A, 'medx', CONTA_X, 'agendamento', '-17')
     expect(x).toMatch(/^h:[0-9a-f]{64}$/)
-    expect(a.idOpaco(A, 'medx', 'agendamento', '-17')).toBe(x)
-    expect(new Set([x, a.idOpaco(B, 'medx', 'agendamento', '-17'), a.idOpaco(A, 'medx', 'paciente', '-17'), a.idOpaco(A, 'medx', 'agendamento', '17')]).size).toBe(4)
+    expect(a.idOpaco(A, 'medx', CONTA_X, 'agendamento', '-17')).toBe(x)
+    expect(
+      new Set([
+        x,
+        a.idOpaco(B, 'medx', CONTA_X, 'agendamento', '-17'),
+        a.idOpaco(A, 'medx', CONTA_X, 'paciente', '-17'),
+        a.idOpaco(A, 'medx', CONTA_X, 'agendamento', '17'),
+        a.idOpaco(A, 'medx', CONTA_Y, 'agendamento', '-17'),
+      ]).size,
+    ).toBe(5)
+  })
+
+  it('o paciente 123 da conta nova não casa com o 123 da conta antiga, na mesma clínica (R8, LG-6)', () => {
+    expect(a.idOpaco(A, 'medx', CONTA_X, 'paciente', '123')).not.toBe(a.idOpaco(A, 'medx', CONTA_Y, 'paciente', '123'))
   })
 
   it('outra privada dá outro id opaco', () => {
     const b = new AberturaDeIntegracoes({ chavePrivada: gerarParDeChavesDeIntegracoes().privada })
-    expect(b.idOpaco(A, 'medx', 'paciente', '9')).not.toBe(a.idOpaco(A, 'medx', 'paciente', '9'))
+    expect(b.idOpaco(A, 'medx', CONTA_X, 'paciente', '9')).not.toBe(a.idOpaco(A, 'medx', CONTA_X, 'paciente', '9'))
   })
 
   it('a referência selada volta só na mesma clínica e com a mesma privada', () => {
@@ -97,5 +123,59 @@ describe('ids opacos e referência selada (agenda do MedX, B.0, B.4)', () => {
     adulterada[adulterada.length - 1]! ^= 1
     expect(a.abrirReferencia(A, 'medx', adulterada)).toBeNull()
     expect(a.abrirReferencia(A, 'medx', Buffer.alloc(3))).toBeNull()
+  })
+})
+
+describe('impressões da unidade, do agendamento e da supressão (R1, R5, R8)', () => {
+  const imp = new ImpressoesDeIntegracoes({ pepper: PEPPER })
+
+  it('a impressão da unidade é hex de 64, estável, e separa id e documento; o documento não aparece', () => {
+    const u = imp.daUnidade('medx', '5', '11.111.111/0001-11')
+    expect(u).toMatch(/^[0-9a-f]{64}$/)
+    expect(imp.daUnidade('medx', '5', '11111111000111')).toBe(u)
+    expect(u).not.toContain('11111111000111')
+    const outras = [
+      imp.daUnidade('medx', '6', '11.111.111/0001-11'),
+      imp.daUnidade('medx', '5', '22.222.222/0001-22'),
+      imp.daUnidade('medx', '5', null),
+    ]
+    expect(new Set([u, ...outras]).size).toBe(4)
+    // Sem documento: o id com a marca, igual para nulo, vazio e só pontuação.
+    expect(imp.daUnidade('medx', '5', null)).toBe(imp.daUnidade('medx', '5', ' '))
+    expect(imp.daUnidade('medx', '5', '')).toBe(imp.daUnidade('medx', '5', '.-/'))
+  })
+
+  it('a posse do agendamento é da CONTA e do id cru, sem a clínica (R5): duas clínicas da conta dão a mesma', () => {
+    const p = imp.doAgendamento('medx', CONTA_X, '991')
+    expect(p).toMatch(/^h:[0-9a-f]{64}$/)
+    expect(imp.doAgendamento('medx', CONTA_X, '991')).toBe(p)
+    expect(imp.doAgendamento('medx', CONTA_Y, '991')).not.toBe(p)
+    expect(imp.doAgendamento('medx', CONTA_X, '992')).not.toBe(p)
+  })
+
+  it('a supressão por telefone junta o mesmo celular com e sem o nono dígito; a por nome ignora acento e maiúscula', () => {
+    const t = imp.supressaoPorTelefone('+55 (71) 99999-0000')
+    expect(t).toMatch(/^h:[0-9a-f]{64}$/)
+    expect(imp.supressaoPorTelefone('71 9999-0000')).toBe(t)
+    expect(imp.supressaoPorTelefone('11 99999-0000')).not.toBe(t)
+    expect(imp.supressaoPorTelefone('9999-0000')).toBeNull()
+    const n = imp.supressaoPorNome('  Márcia  da SILVA ')
+    expect(n).toMatch(/^h:[0-9a-f]{64}$/)
+    expect(imp.supressaoPorNome('marcia da silva')).toBe(n)
+    expect(imp.supressaoPorNome('   ')).toBeNull()
+  })
+
+  it('cada uso tem rótulo próprio: o mesmo texto não dá a mesma impressão em dois usos', () => {
+    // O nome "7199990000" e o telefone 7199990000 não colidem.
+    expect(imp.supressaoPorNome('7199990000')).not.toBe(imp.supressaoPorTelefone('7199990000'))
+    expect(imp.doAgendamento('medx', CONTA_X, '5')).not.toBe(`h:${imp.daUnidade('medx', '5', null)}`)
+  })
+
+  it('outro pepper dá outras impressões; em produção, sem ele, a subida falha', () => {
+    const outro = new ImpressoesDeIntegracoes({ pepper: `${PEPPER}-outro` })
+    expect(outro.daUnidade('medx', '5', null)).not.toBe(imp.daUnidade('medx', '5', null))
+    expect(() => ImpressoesDeIntegracoes.doAmbiente({ NODE_ENV: 'production' } as NodeJS.ProcessEnv)).toThrow(
+      /FIR_INTEGRACOES_PEPPER/,
+    )
   })
 })

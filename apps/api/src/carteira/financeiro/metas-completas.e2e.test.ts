@@ -674,3 +674,61 @@ describe('V8 — Ação do plano', () => {
     await http().post(`/v1/carteira/clientes/${ids.clienteA}/acoes-do-plano/${acao}/alternar`).set('cookie', cookieB).expect(404)
   })
 })
+
+describe('duas metas no mesmo indicador (caso de 24/11)', () => {
+  it('o lançamento diz QUAIS metas colidem; trocar o indicador em Editar meta destrava, com o alvo mantido', async () => {
+    const base = { tipo: 'mensal', agregacao: 'soma', sentido: 'maior_melhor', fonte: 'lancamento', inicio: '2026-11-01', prazo: null }
+    const x = await criarMeta(cookieA, ids.clienteA, { ...base, titulo: 'Pacientes base', novoIndicador: { nome: 'Pacientes base 24', unidade: 'un' }, valorMetaInteiro: '10' })
+    const indX = (await migrate.query<{ indicador_id: string }>('SELECT indicador_id FROM metas_comerciais WHERE id = $1', [x.id])).rows[0]!.indicador_id
+    // A armadilha: a meta nova criada no indicador que já era de outra meta.
+    const y = await criarMeta(cookieA, ids.clienteA, { ...base, titulo: 'Fisioterapeuta produtividade', indicadorId: indX, valorMetaInteiro: '81' })
+
+    const lancar = () =>
+      http()
+        .post(`/v1/carteira/clientes/${ids.clienteA}/metas/lancamento-semanal`)
+        .set('cookie', cookieA)
+        .send({ semana: '2026-11-02', valores: [{ metaId: x.id, valorInteiro: '4' }, { metaId: y.id, valorInteiro: '2' }] })
+    const recusa = await lancar().expect(400)
+    expect(recusa.body.codigo).toBe('INDICADOR_REPETIDO')
+    expect(recusa.body.mensagem ?? recusa.body.message).toMatch(/Pacientes base.*Fisioterapeuta produtividade|Fisioterapeuta produtividade.*Pacientes base/)
+
+    const editada = await http()
+      .patch(`/v1/carteira/clientes/${ids.clienteA}/metas/${y.id}`)
+      .set('cookie', cookieA)
+      .send({ novoIndicador: { nome: 'Atendimentos de fisioterapia', unidade: 'un' } })
+      .expect(200)
+    expect(editada.body.metaSalva).toMatchObject({ indicadorNome: 'Atendimentos de fisioterapia', unidade: 'un', valorMetaInteiro: '81' })
+    expect(editada.body.metaSalva.indicadorId).not.toBe(indX)
+
+    expect((await lancar().expect(200)).body.lancadas).toBe(2)
+    const doX = await migrate.query('SELECT 1 FROM lancamentos_de_indicador WHERE indicador_id = $1', [indX])
+    expect(doX.rowCount).toBe(1)
+  })
+
+  it('trocar para indicador de outra unidade exige o alvo de novo; indicador de outra cliente é recusado', async () => {
+    const base = { tipo: 'mensal', agregacao: 'soma', sentido: 'maior_melhor', fonte: 'lancamento', inicio: '2026-11-01', prazo: null }
+    const m = await criarMeta(cookieA, ids.clienteA, { ...base, titulo: 'Troca de unidade', novoIndicador: { nome: 'Troca un', unidade: 'un' }, valorMetaInteiro: '5' })
+    const semAlvo = await http()
+      .patch(`/v1/carteira/clientes/${ids.clienteA}/metas/${m.id}`)
+      .set('cookie', cookieA)
+      .send({ novoIndicador: { nome: 'Troca dias', unidade: 'dias' } })
+      .expect(400)
+    expect(semAlvo.body.codigo).toBe('ALVO_NA_NOVA_UNIDADE')
+    const indB = await um(
+      `INSERT INTO indicadores_carteira (cliente_carteira_id, grupo_id, nome, unidade, sentido) VALUES ($1, $2, 'Do B 24', 'un', 'maior_melhor') RETURNING id`,
+      [ids.clienteB, ids.grupoB],
+    )
+    const deOutra = await http()
+      .patch(`/v1/carteira/clientes/${ids.clienteA}/metas/${m.id}`)
+      .set('cookie', cookieA)
+      .send({ indicadorId: indB })
+      .expect(400)
+    expect(deOutra.body.codigo).toBe('INDICADOR_INVALIDO')
+    const comAlvo = await http()
+      .patch(`/v1/carteira/clientes/${ids.clienteA}/metas/${m.id}`)
+      .set('cookie', cookieA)
+      .send({ novoIndicador: { nome: 'Troca dias', unidade: 'dias' }, valorMetaInteiro: '7' })
+      .expect(200)
+    expect(comAlvo.body.metaSalva).toMatchObject({ unidade: 'dias', indicadorNome: 'Troca dias' })
+  })
+})

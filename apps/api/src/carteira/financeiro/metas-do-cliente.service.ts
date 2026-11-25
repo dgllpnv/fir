@@ -286,34 +286,8 @@ export class MetasDoClienteService {
     exigirValores(sessao, dto.valorMeta != null || dto.valorInicial != null)
     return this.banco.nasTabelasDaCarteiraComoUsuarioDeGestao(sessao, async (c) => {
       const cliente = await clienteDaMeta(c, clienteId)
-      let indicador: IndicadorDb
-      if (dto.indicadorId) {
-        const r = await c.query<IndicadorDb>(
-          `SELECT id, nome, unidade, sentido FROM indicadores_carteira
-            WHERE id = $1 AND cliente_carteira_id = $2 AND excluido_em IS NULL`,
-          [dto.indicadorId, cliente.id],
-        )
-        if (!r.rows[0]) throw new EntradaInvalidaNaMeta('INDICADOR_INVALIDO', 'Esse indicador não é desta cliente.')
-        indicador = r.rows[0]
-      } else {
-        // `novoIndicador` — o refine do contrato garante um dos dois.
-        const novo = dto.novoIndicador!
-        const r = await c.query<IndicadorDb>(
-          `INSERT INTO indicadores_carteira (cliente_carteira_id, grupo_id, nome, unidade, sentido)
-           VALUES ($1, $2, $3, $4, $5) RETURNING id, nome, unidade, sentido`,
-          [cliente.id, cliente.grupo_id, novo.nome, novo.unidade, dto.sentido],
-        )
-        indicador = r.rows[0]!
-        await gravarAuditoriaDaCarteira(c, {
-          usuarioGestaoId: sessao.id,
-          grupoId: cliente.grupo_id,
-          tabela: 'indicadores_carteira',
-          registroId: indicador.id,
-          acao: 'criar',
-          de: null,
-          para: indicador,
-        })
-      }
+      // `indicadorId` OU `novoIndicador` — o refine do contrato garante um dos dois.
+      const indicador = await resolverIndicador(c, sessao.id, cliente, dto.indicadorId ?? null, dto.novoIndicador ?? null, dto.sentido)
       const alvo = valorDaUnidade(indicador.unidade, dto.valorMeta, dto.valorMetaInteiro)
       const inicial =
         dto.valorInicial == null && dto.valorInicialInteiro == null
@@ -366,7 +340,7 @@ export class MetasDoClienteService {
   /**
    * Editar (`data-edit-meta`). Ausente não muda; `null` em campo monetário
    * NUNCA apaga (A-6 — o formulário de quem não tem `valores` reenvia o alvo
-   * redigido como `null`). O indicador da meta não muda: a unidade é dele.
+   * redigido como `null`). O indicador pode ser trocado (24/11); a unidade é a dele.
    */
   async editar(sessao: Sessao, clienteId: string, metaId: string, dto: EditarMetaDoClienteEntrada): Promise<MetaAvaliada> {
     exigirValores(sessao, dto.valorMeta != null || dto.valorInicial != null)
@@ -399,6 +373,21 @@ export class MetasDoClienteService {
       const m = atual.rows[0]
       if (!m) throw new NaoEncontradoNaMeta()
 
+      // Trocar o indicador (24/11). Os lançamentos ficam com o indicador
+      // antigo; a meta passa a ler os do novo. Em outra unidade, o alvo e o
+      // inicial guardados estão na escala antiga: o alvo vem de novo, e o
+      // inicial que não vier é limpo.
+      const trocaIndicador = dto.indicadorId !== undefined || dto.novoIndicador !== undefined
+      const indicadorNovo = trocaIndicador
+        ? await resolverIndicador(c, sessao.id, cliente, dto.indicadorId ?? null, dto.novoIndicador ?? null, dto.sentido ?? (m['sentido'] as IndicadorDb['sentido']))
+        : null
+      const mudouUnidade = indicadorNovo !== null && indicadorNovo.unidade !== m.unidade
+      if (mudouUnidade && dto.valorMeta == null && dto.valorMetaInteiro == null) {
+        throw new EntradaInvalidaNaMeta('ALVO_NA_NOVA_UNIDADE', 'O novo indicador tem outra unidade: informe o valor alvo de novo.')
+      }
+      if (mudouUnidade) exigirValores(sessao, indicadorNovo.unidade === 'R$' || m.unidade === 'R$')
+      const unidade = indicadorNovo?.unidade ?? m.unidade
+
       const tipo = dto.tipo ?? m.tipo
       const agregacao = dto.agregacao ?? m.agregacao
       const inicio = dto.inicio ?? m.inicio
@@ -407,24 +396,27 @@ export class MetasDoClienteService {
       if (tipo === 'prazo' && prazo === null) throw new EntradaInvalidaNaMeta('PRAZO_OBRIGATORIO', 'Meta com prazo precisa da data final.')
 
       let alvo = { centavos: m.valor_meta_centavos, inteiro: m.valor_meta_inteiro }
-      if (dto.valorMeta != null || dto.valorMetaInteiro != null) alvo = valorDaUnidade(m.unidade, dto.valorMeta, dto.valorMetaInteiro)
-      let inicial = { centavos: m.valor_inicial_centavos, inteiro: m.valor_inicial_inteiro }
+      if (dto.valorMeta != null || dto.valorMetaInteiro != null) alvo = valorDaUnidade(unidade, dto.valorMeta, dto.valorMetaInteiro)
+      let inicial = mudouUnidade
+        ? { centavos: null, inteiro: null }
+        : { centavos: m.valor_inicial_centavos, inteiro: m.valor_inicial_inteiro }
       if (dto.valorInicial != null || dto.valorInicialInteiro != null) {
-        inicial = valorDaUnidade(m.unidade, dto.valorInicial, dto.valorInicialInteiro)
-      } else if (dto.valorInicialInteiro === null && m.unidade !== 'R$') {
+        inicial = valorDaUnidade(unidade, dto.valorInicial, dto.valorInicialInteiro)
+      } else if (dto.valorInicialInteiro === null && unidade !== 'R$') {
         inicial = { centavos: null, inteiro: null } // limpar o inicial NÃO monetário é permitido
       }
-      this.conferirModelo(m.unidade, tipo, agregacao, inicial.centavos ?? inicial.inteiro)
+      this.conferirModelo(unidade, tipo, agregacao, inicial.centavos ?? inicial.inteiro)
       const fonteAtual =
         m.fonte === 'indicador' ? `ind:${m.fonte_indicador_id}` : m.fonte === 'planilha' ? (m.fonte_planilha ?? 'lancamento') : 'lancamento'
-      const fonte = await this.conferirFonte(c, cliente.id, m.unidade, dto.fonte ?? fonteAtual)
+      const fonte = await this.conferirFonte(c, cliente.id, unidade, dto.fonte ?? fonteAtual)
 
       const r = await c.query(
         `UPDATE metas_comerciais SET
            titulo = coalesce($2, titulo), sentido = coalesce($3, sentido), tipo = $4, agregacao = $5,
            fonte = $6, fonte_indicador_id = $7, fonte_planilha = $8,
            valor_meta_centavos = $9, valor_meta_inteiro = $10, valor_inicial_centavos = $11, valor_inicial_inteiro = $12,
-           inicio = $13, prazo = $14, status = coalesce($15, status), atualizado_em = now()
+           inicio = $13, prazo = $14, status = coalesce($15, status), indicador_id = coalesce($16, indicador_id),
+           atualizado_em = now()
          WHERE id = $1
          RETURNING *`,
         [
@@ -443,6 +435,7 @@ export class MetasDoClienteService {
           inicio,
           prazo,
           dto.status ?? null,
+          indicadorNovo?.id ?? null,
         ],
       )
       await gravarAuditoriaDaCarteira(c, {
@@ -504,8 +497,8 @@ export class MetasDoClienteService {
       const metas = ids.length === 0
         ? []
         : (
-            await c.query<{ id: string; indicador_id: string; unidade: string }>(
-              `SELECT m.id, m.indicador_id, i.unidade
+            await c.query<{ id: string; indicador_id: string; unidade: string; titulo: string }>(
+              `SELECT m.id, m.indicador_id, i.unidade, m.titulo
                  FROM metas_comerciais m JOIN indicadores_carteira i ON i.id = m.indicador_id
                 WHERE m.id = ANY($1) AND m.cliente_carteira_id = $2 AND m.excluido_em IS NULL
                   AND m.status <> 'cancelada' AND m.fonte = 'lancamento'`,
@@ -515,8 +508,17 @@ export class MetasDoClienteService {
       if (metas.length !== ids.length) throw new NaoEncontradoNaMeta()
       // Duas metas sobre o MESMO indicador numa semana gravariam dois valores
       // na mesma linha — o segundo apagaria o primeiro em silêncio.
-      if (new Set(metas.map((m) => m.indicador_id)).size !== metas.length) {
-        throw new EntradaInvalidaNaMeta('INDICADOR_REPETIDO', 'Duas metas medem o mesmo indicador: lance uma só.')
+      // A mensagem diz QUAIS metas, e como sair: trocar o indicador de uma delas.
+      const primeiraNoIndicador = new Map<string, string>()
+      for (const m of metas) {
+        const outra = primeiraNoIndicador.get(m.indicador_id)
+        if (outra !== undefined) {
+          throw new EntradaInvalidaNaMeta(
+            'INDICADOR_REPETIDO',
+            `As metas "${outra}" e "${m.titulo}" usam o mesmo indicador. Em Editar meta, troque o indicador de uma delas.`,
+          )
+        }
+        primeiraNoIndicador.set(m.indicador_id, m.titulo)
       }
 
       let lancadas = 0
@@ -564,6 +566,46 @@ export class MetasDoClienteService {
       return { lancadas, reuniaoId, tarefaConcluida }
     })
   }
+}
+
+/**
+ * O indicador da meta: um existente DESTA cliente, ou um novo criado agora
+ * (com trilha). Usado ao criar e ao trocar o indicador em Editar meta.
+ */
+async function resolverIndicador(
+  c: pg.PoolClient,
+  usuarioGestaoId: string,
+  cliente: { id: string; grupo_id: string },
+  indicadorId: string | null,
+  novo: { nome: string; unidade: UnidadeDeIndicadorCarteira } | null,
+  sentido: IndicadorDb['sentido'],
+): Promise<IndicadorDb> {
+  if (indicadorId !== null) {
+    const r = await c.query<IndicadorDb>(
+      `SELECT id, nome, unidade, sentido FROM indicadores_carteira
+        WHERE id = $1 AND cliente_carteira_id = $2 AND excluido_em IS NULL`,
+      [indicadorId, cliente.id],
+    )
+    if (!r.rows[0]) throw new EntradaInvalidaNaMeta('INDICADOR_INVALIDO', 'Esse indicador não é desta cliente.')
+    return r.rows[0]
+  }
+  if (novo === null) throw new EntradaInvalidaNaMeta('INDICADOR_INVALIDO', 'Escolha um indicador ou crie um novo.')
+  const r = await c.query<IndicadorDb>(
+    `INSERT INTO indicadores_carteira (cliente_carteira_id, grupo_id, nome, unidade, sentido)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id, nome, unidade, sentido`,
+    [cliente.id, cliente.grupo_id, novo.nome, novo.unidade, sentido],
+  )
+  const indicador = r.rows[0]!
+  await gravarAuditoriaDaCarteira(c, {
+    usuarioGestaoId,
+    grupoId: cliente.grupo_id,
+    tabela: 'indicadores_carteira',
+    registroId: indicador.id,
+    acao: 'criar',
+    de: null,
+    para: indicador,
+  })
+  return indicador
 }
 
 /**

@@ -1,6 +1,6 @@
 import { CATEGORIAS_DESP, FORMAS_DE_CONFERENCIA, FORMAS_DE_SAIDA, MEDIDAS_DA_META } from '@fir/domain'
 import { z } from 'zod'
-import { centavosNaSaida, DiaCivil, dinheiroEmTexto, Mes, Uuid } from './comum'
+import { centavosNaSaida, DiaCivil, dinheiroEmTexto, Mes, UnidadeDoMedxNoSelo, Uuid } from './comum'
 import {
   BooleanoDeConsulta,
   conferirPartes,
@@ -641,6 +641,11 @@ export const PercentualDaMeta = z
     medido: centavosNaSaida,
     /** Medida pelo MedX: quando ele foi lido pela última vez para o mês. Atravessa sem `valores`. */
     lidoEm: z.string().datetime().nullable(),
+    /**
+     * Medida pelo MedX com o faturamento ligado: qual unidade mede o mês, e
+     * desde quando (R6, NG-4). Ausente na régua da FIR.
+     */
+    unidadeDoMedx: UnidadeDoMedxNoSelo.optional(),
     /** Não é monetário, e por isso atravessa para quem não tem `valores`. */
     percentual: z.number().int().nullable(),
     /**

@@ -12,10 +12,13 @@ import type { CompromissoLido } from '../../agenda/leitor-ical'
 import { SISTEMA } from '../../banco/ator'
 import type { BancoService } from '../../banco/banco.service'
 import type { ClinicaId } from '../../banco/clinica-id'
-import type { AberturaDeIntegracoes } from '../cofre-de-integracoes'
+import type { AberturaDeIntegracoes, ImpressoesDeIntegracoes } from '../cofre-de-integracoes'
+import { alertarOperadorAParte } from './alertas-do-medx'
 import { idDoMedx, instanteDoMedx, nomeSeguro, relogioDoMedx, telefoneSeguro } from './borda-do-medx'
 import { ErroDoMedx, MENSAGENS_DO_MEDX } from './erros'
 import { type LeitorDoMedx, Pagina, type Sessao } from './leitor-do-medx'
+import { MENSAGENS_DA_CONTA_DO_MEDX } from './mensagens-da-conta'
+import { RitmoDaContaDoMedx } from './ritmo-da-conta'
 
 /**
  * A AGENDA DO MEDX como `AgendaProvider` (spec integracao-medx B; ticket T4).
@@ -24,9 +27,23 @@ import { type LeitorDoMedx, Pagina, type Sessao } from './leitor-do-medx'
  * paciente em campos. O que importa, e onde está:
  *
  *  - **lista branca (B.0):** os esquemas declaram só id, início, paciente
- *    (id, nome), `procedimentoId` (vira o bit Consulta/Procedimento) e o id
- *    do status (vira "cancelado"). Descrição, setor, profissional, confirmação,
- *    chegada, versão: descartados pelo Zod, nunca chegam aqui;
+ *    (id, nome), `procedimentoId` (vira o bit Consulta/Procedimento), o id
+ *    do status (vira "cancelado") e o id do SETOR (R5, só para conferir o
+ *    filtro, em memória). Descrição, nome do setor, profissional,
+ *    confirmação, chegada, versão: descartados pelo Zod, nunca chegam aqui;
+ *  - **só o setor escolhido (R5, SG-7):** a leitura pede `SetorId` (nunca
+ *    `Setor`, que é texto; nunca `IncluirContato`), e CADA item que volta é
+ *    conferido. Um só de outro setor prova que o filtro não foi aplicado: a
+ *    rodada inteira aborta, nada é gravado. Sem setor escolhido, não lê;
+ *  - **falha fechada (R3):** antes de abrir a chave, a rodada pergunta ao
+ *    banco se a conta ainda é admissível nesta clínica
+ *    (`conta_do_medx_admissivel()`), e espera a vez da conta
+ *    (`RitmoDaContaDoMedx`, SG R-1);
+ *  - **foi para outra clínica (NG-7 a):** a confirmação por id que acha o
+ *    agendamento noutro setor não o devolve à lista: ele sai do fluxo desta
+ *    clínica (`foramParaOutraClinica`), sem Recontatar;
+ *  - **posse (NG-7-v2):** cada lido leva a chave da posse, HMAC da conta e do
+ *    id cru, sem a clínica; quem a toma é a conciliação, antes do cartão;
  *  - **janelas (B.1):** `[hoje, +31)` e `[+31, +60)`, bordas no fuso da
  *    clínica, enviadas no relógio do MedX (`-03:00`); dedupe por id;
  *  - **tudo ou nada (B.2):** qualquer página ruim lança; a trava de leitura
@@ -52,18 +69,24 @@ const PROVEDOR = 'medx'
 
 const Referencia = z.object({ id: z.number().int() })
 
+// Do setor, SÓ o id (R5, LG-2): o nome é descartado pelo `strip` do Zod e
+// nunca passa daqui. O profissional nem é declarado — sai inteiro.
 const Agendamento = z.object({
   id: z.number().int(),
   inicio: z.string().max(40),
   paciente: z.object({ id: z.number().int(), nome: z.string().max(1000).nullable().optional() }).nullable().optional(),
   procedimentoId: z.number().int().nullable().optional(),
   status: Referencia.nullable().optional(),
+  setor: Referencia.nullable().optional(),
 })
 const PaginaDeAgendamentos = z.object({ items: z.array(Agendamento), page: Pagina })
 
+// A lista branca da confirmação por id ganha o id do setor (NG-7 a): é por ele
+// que "foi para outra clínica do MedX" se distingue de "remarcou".
 const AgendamentoPorId = z.object({
   inicio: z.string().max(40),
   status: Referencia.nullable().optional(),
+  setor: Referencia.nullable().optional(),
 })
 
 const Contato = z.object({
@@ -84,33 +107,79 @@ type Lido = {
   procedimento: boolean
 }
 
-type Conhecido = { uid_externo: string; inicio: Date; referencia_cifrada: Buffer | null }
+type Conhecido = { uid_externo: string; inicio: Date; referencia_cifrada: Buffer | null; fora: boolean }
+
+/** O que a rodada precisa saber da integração, lido como `fir_integracoes`. */
+type Guardado = {
+  segredo_cifrado: Buffer | null
+  segredo_versao: number | null
+  impressao_da_chave: string | null
+  status_de_cancelado: number[]
+  conta_do_medx_id: string | null
+  escolha_id: string | null
+  setor_id: string | null
+  admissivel: boolean | null
+  motivo: string | null
+}
+
+/** A escolha da rodada (R5): em memória; ao banco vai só o `escolha_id`, nunca o setor. */
+type Filtro = { readonly conta: string; readonly escolhaId: string; readonly setor: string }
 
 export class AgendaDoMedx implements AgendaProvider {
   constructor(
     private readonly banco: BancoService,
     private readonly abertura: AberturaDeIntegracoes,
     private readonly leitor: LeitorDoMedx,
+    private readonly impressoes: ImpressoesDeIntegracoes,
+    private readonly ritmo: RitmoDaContaDoMedx = new RitmoDaContaDoMedx(),
   ) {}
 
   async ler(clinicaId: ClinicaId, _agenda: AgendaDaClinica, j: JanelaDaRodada): Promise<LeituraDaAgenda> {
     const ciclo: ContagensDoCiclo = { agendamentosLidos: 0, paginas: 0, chamadasDeContato: 0, confirmacoesPorId: 0 }
 
     const guardado = await this.banco.comoIntegracoes(clinicaId, async (c) => {
-      const r = await c.query<{
-        segredo_cifrado: Buffer | null
-        segredo_versao: number | null
-        impressao_da_chave: string | null
-        status_de_cancelado: number[]
-      }>(
-        `SELECT segredo_cifrado, segredo_versao, impressao_da_chave, status_de_cancelado
-           FROM integracoes_da_clinica WHERE agenda_ligada AND verificacao = 'ok'`,
+      // LG-4: o instantâneo de mais de 24 h sai no início de toda rodada.
+      await c.query(`DELETE FROM catalogo_do_teste WHERE testado_em < now() - interval '24 hours'`)
+      // R3, "Leitura falha fechada": a admissibilidade vem do BANCO, na mesma
+      // leitura, antes de qualquer coisa abrir a chave.
+      const r = await c.query<Guardado>(
+        `SELECT i.segredo_cifrado, i.segredo_versao, i.impressao_da_chave, i.status_de_cancelado,
+                i.conta_do_medx_id, i.escolha_id, i.setor_id::text AS setor_id, a.admissivel, a.motivo
+           FROM integracoes_da_clinica i
+           LEFT JOIN LATERAL conta_do_medx_admissivel() a ON true
+          WHERE i.agenda_ligada AND i.verificacao = 'ok'`,
       )
       return r.rows[0]
     })
-    if (!guardado?.segredo_cifrado || guardado.segredo_versao === null || guardado.impressao_da_chave === null) {
+    // A conta entra no HMAC dos ids (R8) e o setor é o filtro (R5). A CHECK do
+    // banco exige os dois para `agenda_ligada`; sem eles, aqui, a linha não
+    // está ligada — e o leitor não lê sem filtro (SG-7.3, defesa em profundidade).
+    const conta = guardado?.conta_do_medx_id ?? null
+    if (
+      !guardado?.segredo_cifrado ||
+      guardado.segredo_versao === null ||
+      guardado.impressao_da_chave === null ||
+      conta === null ||
+      guardado.escolha_id === null ||
+      guardado.setor_id === null
+    ) {
       throw new FalhaDaLeitura('A agenda do MedX não está ligada.', ciclo)
     }
+    if (guardado.admissivel !== true) {
+      console.warn(`[integracoes] ALERTA clínica ${clinicaId}: rodada da agenda abortada; a conta do MedX não é admissível`)
+      throw new FalhaDaLeitura(
+        guardado.motivo === 'outra_chave'
+          ? MENSAGENS_DA_CONTA_DO_MEDX.pausada_pela_troca
+          : MENSAGENS_DA_CONTA_DO_MEDX.nao_pode_usar,
+        ciclo,
+      )
+    }
+    // SG R-1: escalonada com as outras clínicas da mesma conta, e limitada por ela.
+    if (!(await this.ritmo.vez(conta))) {
+      console.warn(`[integracoes] clínica ${clinicaId}: rodada da agenda recusada pelo limite da conta do MedX`)
+      throw new FalhaDaLeitura(MENSAGENS_DA_CONTA_DO_MEDX.limite_da_rodada, ciclo)
+    }
+    const filtro: Filtro = { conta, escolhaId: guardado.escolha_id, setor: guardado.setor_id }
     // O AAD leva a clínica do CONTEXTO, nunca a da linha (S-3).
     const chave = this.abertura.abrir(clinicaId, PROVEDOR, guardado.segredo_cifrado, guardado.segredo_versao)
     if (chave === null) {
@@ -120,7 +189,7 @@ export class AgendaDoMedx implements AgendaProvider {
 
     try {
       const s = await this.leitor.sessao(clinicaId, guardado.impressao_da_chave, chave)
-      return await this.lerComSessao(clinicaId, s, j, new Set(guardado.status_de_cancelado), ciclo)
+      return await this.lerComSessao(clinicaId, filtro, s, j, new Set(guardado.status_de_cancelado), ciclo)
     } catch (e) {
       if (e instanceof FalhaDaLeitura) throw e
       const codigo = e instanceof ErroDoMedx ? e.codigo : 'contrato'
@@ -128,6 +197,8 @@ export class AgendaDoMedx implements AgendaProvider {
         this.leitor.esquecer(clinicaId)
         console.warn(`[integracoes] ALERTA clínica ${clinicaId}: o MedX recusou a chave na leitura da agenda`)
       }
+      // R10.1: o Operador vê a rodada abortada no painel (só o tipo).
+      if (codigo === 'fora_do_filtro') await alertarOperadorAParte(this.banco, clinicaId, 'rodada_fora_do_filtro')
       if (!(e instanceof ErroDoMedx)) console.error('[integracoes] leitura da agenda:', e instanceof Error ? e.name : 'erro')
       throw new FalhaDaLeitura(MENSAGENS_DO_MEDX[codigo], ciclo)
     }
@@ -135,13 +206,19 @@ export class AgendaDoMedx implements AgendaProvider {
 
   private async lerComSessao(
     clinicaId: ClinicaId,
+    filtro: Filtro,
     s: Sessao,
     j: JanelaDaRodada,
     statusDeCancelado: ReadonlySet<number>,
     ciclo: ContagensDoCiclo,
   ): Promise<LeituraDaAgenda> {
+    const { conta } = filtro
     const cancelado = (status: { id: number } | null | undefined): boolean =>
       status !== null && status !== undefined && statusDeCancelado.has(status.id)
+    // O setor do item, como texto do id (o do banco vem de `bigint::text`).
+    // Ausente ou nulo não é "do setor": não prova o filtro.
+    const doSetor = (setor: { id: number } | null | undefined): boolean =>
+      setor !== null && setor !== undefined && idDoMedx(setor.id) === filtro.setor
     let offsetsDiferentes = 0
     const instante = (texto: string): Date => {
       const t = instanteDoMedx(texto)
@@ -162,10 +239,22 @@ export class AgendaDoMedx implements AgendaProvider {
       await this.leitor.paginar(
         s,
         '/agenda/agendamentos/detalhes',
-        { Inicio: relogioDoMedx(w.de), Fim: relogioDoMedx(w.ate), Limit: '100' },
+        // Só `SetorId`, inteiro (R5): nunca `Setor` (texto, casaria "Centro"
+        // com "Centro 2") nem `IncluirContato`.
+        { Inicio: relogioDoMedx(w.de), Fim: relogioDoMedx(w.ate), SetorId: filtro.setor, Limit: '100' },
         PaginaDeAgendamentos,
         (p) => {
           ciclo.paginas++
+          // A conferência (SG-7): um item de fora do setor aborta a rodada
+          // inteira, antes de qualquer item desta página ser aceito. O log
+          // leva só a contagem (R10.1).
+          const fora = p.items.filter((a) => !doSetor(a.setor)).length
+          if (fora > 0) {
+            console.warn(
+              `[integracoes] ALERTA clínica ${clinicaId}: ${fora} agendamento(s) fora do setor escolhido; rodada da agenda abortada`,
+            )
+            throw new ErroDoMedx('fora_do_filtro')
+          }
           for (const a of p.items) {
             const id = idDoMedx(a.id)
             const pacienteId = a.paciente === null || a.paciente === undefined ? null : idDoMedx(a.paciente.id)
@@ -185,16 +274,21 @@ export class AgendaDoMedx implements AgendaProvider {
     ciclo.agendamentosLidos = porId.size
 
     // 2. Ids opacos e o que o banco já sabe (uma leitura curta, sem rede no meio).
-    const opacoDoAgendamento = new Map([...porId.keys()].map((id) => [this.opaco(clinicaId, 'agendamento', id), id]))
+    const opacoDoAgendamento = new Map([...porId.keys()].map((id) => [this.opaco(clinicaId, conta, 'agendamento', id), id]))
     const opacoDoPaciente = new Map<string, string>()
     for (const l of porId.values()) {
-      if (l.paciente !== null) opacoDoPaciente.set(l.paciente.id, this.opaco(clinicaId, 'paciente', l.paciente.id))
+      if (l.paciente !== null) opacoDoPaciente.set(l.paciente.id, this.opaco(clinicaId, conta, 'paciente', l.paciente.id))
     }
     const { conhecidos, vinculados } = await this.banco.naClinica(clinicaId, SISTEMA, async (c) => {
+      // Fora do filtro (R5, NG-7) não é conhecido do ciclo: não é confirmado
+      // por id nem conta como sumido. Se voltar na lista, a conciliação
+      // decide pela posse.
       const k = await c.query<Conhecido>(
-        `SELECT uid_externo, inicio, referencia_cifrada FROM compromissos_externos
+        `SELECT uid_externo, inicio, referencia_cifrada, fora_do_filtro_em IS NOT NULL AS fora
+           FROM compromissos_externos
           WHERE provedor = 'medx'
-            AND (uid_externo = ANY($1) OR (removido_em IS NULL AND inicio >= $2 AND inicio < $3))`,
+            AND (uid_externo = ANY($1)
+                 OR (removido_em IS NULL AND fora_do_filtro_em IS NULL AND inicio >= $2 AND inicio < $3))`,
         [[...opacoDoAgendamento.keys()], j.agora, j.ate],
       )
       const v = await c.query<{ id_externo_hmac: string }>(
@@ -206,8 +300,9 @@ export class AgendaDoMedx implements AgendaProvider {
     const jaConhecido = new Set(conhecidos.map((k) => k.uid_externo))
 
     // 3. Sumiu só depois de confirmar por id (B.4).
-    const sumidos = conhecidos.filter((k) => !opacoDoAgendamento.has(k.uid_externo))
+    const sumidos = conhecidos.filter((k) => !opacoDoAgendamento.has(k.uid_externo) && !k.fora)
     const naoDecididos = new Set<string>()
+    const foramParaOutraClinica = new Set<string>()
     const achados: Conhecido[] = []
     const inexistentes: Conhecido[] = []
     for (const k of sumidos) {
@@ -219,10 +314,21 @@ export class AgendaDoMedx implements AgendaProvider {
       ciclo.confirmacoesPorId++
       try {
         const a = await this.leitor.obter(s, `/agenda/agendamentos/${encodeURIComponent(id)}`, AgendamentoPorId)
-        // Achou: volta para a lista, e a conciliação reagenda ou desmarca como "cancelado".
-        porId.set(id, { id, inicio: instante(a.inicio), cancelado: cancelado(a.status), paciente: null, procedimento: false })
+        const inicio = instante(a.inicio)
+        if (a.setor === null || a.setor === undefined) {
+          // Sem setor não dá para saber de quem ele é agora: não decide.
+          naoDecididos.add(k.uid_externo)
+          continue
+        }
+        achados.push(k) // existe: para a trava de leitura vazia, foi visto
+        if (!doSetor(a.setor)) {
+          // NG-7 a: está no setor de outra clínica. Sai do fluxo daqui; não é sumiço.
+          foramParaOutraClinica.add(k.uid_externo)
+          continue
+        }
+        // Achou no setor: volta para a lista, e a conciliação reagenda ou desmarca como "cancelado".
+        porId.set(id, { id, inicio, cancelado: cancelado(a.status), paciente: null, procedimento: false })
         opacoDoAgendamento.set(k.uid_externo, id)
-        achados.push(k)
       } catch (e) {
         if (e instanceof ErroDoMedx && e.codigo === 'nao_encontrado') {
           inexistentes.push(k) // sumiu de verdade — se a trava abaixo deixar
@@ -305,16 +411,20 @@ export class AgendaDoMedx implements AgendaProvider {
             : {
                 nome: l.paciente.nome,
                 telefone: telefones.get(l.paciente.id) ?? null,
-                idOpaco: opacoDoPaciente.get(l.paciente.id) ?? this.opaco(clinicaId, 'paciente', l.paciente.id),
+                idOpaco: opacoDoPaciente.get(l.paciente.id) ?? this.opaco(clinicaId, conta, 'paciente', l.paciente.id),
               },
         tipo: l.procedimento ? 'Procedimento agendado' : 'Consulta agendada',
         referencia: this.abertura.selarReferencia(clinicaId, PROVEDOR, id),
+        posse: this.impressoes.doAgendamento(PROVEDOR, conta, id),
       })
     }
-    return { lidos, naoDecididos, ciclo }
+    if (foramParaOutraClinica.size > 0) {
+      console.warn(`[integracoes] clínica ${clinicaId}: ${foramParaOutraClinica.size} agendamento(s) foram para outro setor do MedX`)
+    }
+    return { lidos, naoDecididos, ciclo, escolhaId: filtro.escolhaId, foramParaOutraClinica }
   }
 
-  private opaco(clinicaId: ClinicaId, tipo: 'agendamento' | 'paciente', id: string): string {
-    return this.abertura.idOpaco(clinicaId, PROVEDOR, tipo, id)
+  private opaco(clinicaId: ClinicaId, conta: string, tipo: 'agendamento' | 'paciente', id: string): string {
+    return this.abertura.idOpaco(clinicaId, PROVEDOR, conta, tipo, id)
   }
 }

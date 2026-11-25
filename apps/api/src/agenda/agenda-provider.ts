@@ -49,6 +49,19 @@ export type LeituraDaAgenda = {
    */
   readonly naoDecididos: ReadonlySet<string>
   readonly ciclo?: ContagensDoCiclo
+  /**
+   * Só do MedX (spec `medx-o-que-e-desta-clinica` R5, LG-7): a escolha com
+   * que a leitura foi feita. A conciliação confere, sob a trava, que ela
+   * ainda é a ativa — a leitura de um setor que deixou de ser o desta
+   * clínica não aplica nada — e a grava no compromisso e no ciclo.
+   */
+  readonly escolhaId?: string
+  /**
+   * Só do MedX (NG-7 a): chaves de compromissos conhecidos que a confirmação
+   * por id achou noutro setor. Saem do fluxo desta clínica como "foi para
+   * outra clínica do MedX", e a posse é liberada; não são sumiço.
+   */
+  readonly foramParaOutraClinica?: ReadonlySet<string>
 }
 
 export class FalhaDaLeitura extends Error {

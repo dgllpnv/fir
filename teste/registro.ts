@@ -856,6 +856,22 @@ export const ENTIDADES_COM_CLINICA: readonly string[] = [
   // recebimento (spec integracao-medx C.3); `fir_app` só lê.
   'leituras_de_faturamento_externo',
   'historico_de_faturamento_externo',
+  // O MedX por grupo (0116, spec medx-o-que-e-desta-clinica): o instantâneo
+  // do último teste (efêmero, sem trilha), a posse do agendamento (só o
+  // ÍNDICE cruza clínicas), a supressão por telefone e nome, e o relógio da
+  // retenção das escolhas inativas. As duas tabelas da CONTA não têm
+  // `clinica_id` (exceção à regra 19, ADR 2026-11-24-medx-por-grupo).
+  'catalogo_do_teste',
+  'posse_de_agendamento_externo',
+  'supressoes_de_agenda_externa',
+  'escolhas_inativas_do_medx',
+  // O painel do MedX por grupo (0118, LG-7): a escolha marcada como errada e
+  // os cartões abertos dela, à espera da decisão da clínica. Só as funções
+  // SECURITY DEFINER do painel escrevem; nenhum papel tem GRANT.
+  'escolhas_erradas_do_medx',
+  'cartoes_em_revisao_do_medx',
+  // Os alertas ao Operador (0122, R10.1): tipo e instantes, sem dado pessoal.
+  'alertas_do_medx',
   // O épico 7, segunda fatia (0019): metas da pessoa e conversas 1:1.
   // As duas são MUTÁVEIS: a meta do mês se ajusta enquanto o mês corre, e a
   // anotação de uma 1:1 se corrige — travá-las como livro-razão obrigaria a
@@ -959,6 +975,15 @@ export const ENTIDADES_SEM_TRILHA_POR_DECISAO: readonly string[] = [
   // 0108 (T8, appsec B1): contador de taxa, sem conteúdo (quem e quando), vive
   // uma hora. O sucesso já está na trilha como `acessou`/`exportou`.
   'tentativas_de_relatorio',
+  // 0116 (LG-4): o instantâneo do catálogo do último teste vive 24 h e é
+  // regravado a cada teste; a trilha guardaria por 5 anos o que a retenção
+  // manda apagar em um dia. A escolha que sai dele tem trilha.
+  'catalogo_do_teste',
+  // 0122 (R10.1): o alerta ao Operador não tem dado pessoal (tipo e instantes),
+  // e cada rodada repetida o reescreve (ocorrências, último instante): a trilha
+  // guardaria por 5 anos uma linha por rodada. Quem viu fica na linha e na
+  // trilha do painel.
+  'alertas_do_medx',
 ]
 
 /**

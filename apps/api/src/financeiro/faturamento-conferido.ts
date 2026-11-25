@@ -12,7 +12,7 @@ import {
 } from '@fir/domain'
 import type pg from 'pg'
 import type { ClinicaId } from '../banco/clinica-id'
-import { type FaturamentoLido, faturamentoLidoDoMedx, somaDoMedx } from '../integracoes/faturamento-lido'
+import { type FaturamentoLido, faturamentoLidoDoMedx, somaDoMedx, type UnidadeLidaDoMedx } from '../integracoes/faturamento-lido'
 import { porDia, recebidosDaJanela } from './recebido-por-dia'
 
 /**
@@ -111,6 +111,8 @@ export type FaturamentoConferido = {
   /** `D`/`L` para ritmo e projeção (números B1). */
   readonly corte: CorteDosDias
   readonly lidoEm: Date | null
+  /** A unidade do MedX que mede e desde quando (R6, NG-4); `null` sem o faturamento do MedX ligado. */
+  readonly unidadeDoMedx: UnidadeLidaDoMedx | null
 }
 
 /**
@@ -158,8 +160,12 @@ export async function medirFaturamentoConferido(
   let medido: Dinheiro | null = recebidoQueConta
   if (medidaPor === 'medx') {
     const lido = recorte.lido
+    // Releitura de uma troca pendente: `null` mesmo sem dia que conte (NG-8) —
+    // zero dias contados não é "0% da meta" de uma unidade que ainda não foi lida.
     medido =
-      lido === null || [...contam].some((d) => !lido.porDia.has(d)) ? null : somaDoMedx(lido, contam).faturamento
+      lido === null || lido.releituraPendente || [...contam].some((d) => !lido.porDia.has(d))
+        ? null
+        : somaDoMedx(lido, contam).faturamento
   }
   return {
     medidaPor,
@@ -172,6 +178,7 @@ export async function medirFaturamentoConferido(
     hojeAguardando: hojeAberto,
     corte: corteDosDiasQueContam(marcados),
     lidoEm: recorte.lido?.lidoEm ?? null,
+    unidadeDoMedx: recorte.lido?.unidade ?? null,
   }
 }
 

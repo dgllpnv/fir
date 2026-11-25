@@ -21,6 +21,14 @@ export const MENSAGENS_DO_MEDX = {
   redirecionou: 'O MedX tentou redirecionar a chamada. Por segurança, nada foi seguido.',
   grande_demais: 'A resposta do MedX passou do tamanho esperado. Nada foi alterado.',
   rede: 'Não foi possível conectar ao MedX.',
+  // R9 (SG-5): o catálogo de unidades ou de setores passou do teto.
+  catalogo_grande: 'O MedX devolveu mais de 500 unidades ou setores. Nada foi gravado.',
+  // R5 (SG-7): um agendamento de outro setor na leitura filtrada prova que o
+  // filtro não foi aplicado. A rodada inteira para; o log leva só a contagem.
+  fora_do_filtro: 'O MedX devolveu consultas de fora do setor escolhido. Nada foi alterado.',
+  // R6 (SG-7, NG-2): um lançamento sem unidade, ou de outra, na leitura
+  // filtrada pela unidade escolhida. O ciclo inteiro para; o log leva só a contagem.
+  fora_da_unidade: 'O MedX devolveu pagamentos de fora da clínica do MedX escolhida. Nada foi alterado.',
 } as const
 
 export type CodigoDoMedx = keyof typeof MENSAGENS_DO_MEDX

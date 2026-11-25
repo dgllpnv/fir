@@ -37,6 +37,11 @@ await cliente.query(`
 // tem é inofensivo, então isto é seguro de rodar em toda subida.
 await cliente.query('REVOKE ALL ON migrations_aplicadas FROM fir_app')
 
+// O `RAISE NOTICE` das migrations vai para o log do deploy: é por ele que a
+// transição da 0116 registra as contagens que o deploy confere (spec
+// medx-o-que-e-desta-clinica R11). Nenhuma migration põe dado pessoal nele.
+cliente.on('notice', (m) => process.stdout.write(`    ${m.message ?? ''}\n`))
+
 const { rows } = await cliente.query<{ nome: string }>('SELECT nome FROM migrations_aplicadas')
 const jaAplicadas = new Set(rows.map((r) => r.nome))
 

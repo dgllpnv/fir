@@ -10,6 +10,7 @@ import { centavos, larguraDaBarra, mesesAte, nomeDoMes, rotuloDoMes } from '@/li
 import { centavosDoTexto, textoDeCentavos } from '@/lib/dinheiro-digitado'
 import { caminhoDeContas } from '@/lib/filtro-de-contas'
 import { diaEmTexto, plural } from '@/lib/formato'
+import { unidadeDoMedxEmTexto } from '@/lib/unidade-do-medx'
 import { Carregando, Erro, Toast } from './estados'
 
 /**
@@ -27,12 +28,15 @@ export function TelaVisaoDoMes({
   mesCorrente,
   podeAbrirContas,
   podeIndicadores = false,
+  fuso,
 }: {
   mesCorrente: string
   /** `contas.gerir` — decidido no `page.tsx` do servidor, pela mesma `temPerm`. */
   podeAbrirContas: boolean
   /** `indicadores`: o link "Acompanhar em Indicadores & Insights" (1.9 H). Não toca dinheiro. */
   podeIndicadores?: boolean
+  /** O fuso da clínica, para o dia em que a clínica do MedX passou a valer. */
+  fuso?: string
 }) {
   const [mes, setMes] = useState(mesCorrente)
   const [recado, setRecado] = useState<string | null>(null)
@@ -67,7 +71,7 @@ export function TelaVisaoDoMes({
             ))}
           </select>
         </label>
-        <Meta mes={mes} aoSalvar={(aviso) => { setRecado(aviso); v.recarregar() }} />
+        <Meta mes={mes} fuso={fuso} aoSalvar={(aviso) => { setRecado(aviso); v.recarregar() }} />
       </div>
 
       {v.carregando ? (
@@ -443,7 +447,7 @@ export function AguardandoFechamento({
 }
 
 /** A meta do mês, editável. `PUT` idempotente; vazio REMOVE a meta. */
-function Meta({ mes, aoSalvar }: { mes: string; aoSalvar: (aviso: string) => void }) {
+function Meta({ mes, fuso, aoSalvar }: { mes: string; fuso: string | undefined; aoSalvar: (aviso: string) => void }) {
   const atual = useDados<PercentualDaMeta>(`v1/metas/${mes}/percentual`)
   const [texto, setTexto] = useState<string | null>(null)
   const [erro, setErro] = useState<string | null>(null)
@@ -486,6 +490,9 @@ function Meta({ mes, aoSalvar }: { mes: string; aoSalvar: (aviso: string) => voi
         <small>
           Deixe em branco para remover a meta.
           {atual.dados?.medidaPor === 'medx' ? ' Medida pelo faturamento lido do MedX.' : ''}
+          {atual.dados?.unidadeDoMedx === undefined || fuso === undefined
+            ? ''
+            : ` ${unidadeDoMedxEmTexto(atual.dados.unidadeDoMedx, fuso)}`}
         </small>
       ) : (
         <span className="erro">{erro}</span>

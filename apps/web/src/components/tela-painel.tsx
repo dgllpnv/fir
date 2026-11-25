@@ -14,6 +14,7 @@ import { useDados } from '@/lib/dados'
 import { centavos, larguraDaBarra } from '@/lib/financeiro'
 import { diaCurto } from '@/lib/formato'
 import { instanteEmTexto } from '@/lib/instante'
+import { unidadeDoMedxEmTexto } from '@/lib/unidade-do-medx'
 import { Carregando, Erro, Vazio } from './estados'
 
 /**
@@ -669,7 +670,8 @@ function FaturamentoNoMedx({ medx, hoje, fuso }: { medx: ConferenciaMedx; hoje: 
     <>
       <h3>Faturamento no MedX</h3>
       <p className="nota">
-        {lido === null ? 'O MedX ainda não foi lido.' : `Lido do MedX ${lido}.`} Só leitura: o número
+        {lido === null ? 'O MedX ainda não foi lido.' : `Lido do MedX ${lido}.`}{' '}
+        <span className="num">{unidadeDoMedxEmTexto(medx.unidadeDoMedx, fuso)}</span> Só leitura: o número
         do MedX fica ao lado do da FIR e não entra no caixa, na receita nem no LTV.
         {medx.leituraIncompleta ? ' Leitura incompleta: algum dia do período ainda não foi lido do MedX.' : ''}
       </p>

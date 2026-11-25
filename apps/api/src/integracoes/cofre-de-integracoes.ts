@@ -10,6 +10,7 @@ import {
   hkdfSync,
   randomBytes,
 } from 'node:crypto'
+import { normalizarNome, telefoneDaSupressao } from '@fir/domain'
 
 /**
  * O COFRE DAS CHAVES DE INTEGRAÇÃO (spec `integracao-medx.md` A.2, gate S-2/S-3/S-6).
@@ -68,6 +69,25 @@ function chaveSimetrica(compartilhado: Buffer, efemera: Buffer, destinatario: Bu
   )
 }
 
+function selarCom(
+  publica: KeyObject,
+  publicaDer: Buffer,
+  clinicaId: string,
+  provedor: string,
+  segredo: string,
+): { cifrado: Buffer; versao: number } {
+  const versao = VERSAO_ATUAL_DO_SELO
+  const efemera = generateKeyPairSync('x25519')
+  const efemeraDer = efemera.publicKey.export({ type: 'spki', format: 'der' })
+  const compartilhado = diffieHellman({ privateKey: efemera.privateKey, publicKey: publica })
+  const chave = chaveSimetrica(compartilhado, efemeraDer, publicaDer, versao)
+  const iv = randomBytes(TAM_IV)
+  const c = createCipheriv('aes-256-gcm', chave, iv)
+  c.setAAD(aad(clinicaId, provedor, versao))
+  const corpo = Buffer.concat([c.update(segredo, 'utf8'), c.final()])
+  return { cifrado: Buffer.concat([efemeraDer, iv, c.getAuthTag(), corpo]), versao }
+}
+
 /** Exportada para o acesso por e-mail, que deriva a chave dele do MESMO pepper. */
 export function exigido(ambiente: NodeJS.ProcessEnv, nome: string, dev: string): string {
   const v = ambiente[nome]
@@ -105,16 +125,7 @@ export class SeloDeIntegracoes {
   }
 
   selar(clinicaId: string, provedor: string, segredo: string): { cifrado: Buffer; versao: number } {
-    const versao = VERSAO_ATUAL_DO_SELO
-    const efemera = generateKeyPairSync('x25519')
-    const efemeraDer = efemera.publicKey.export({ type: 'spki', format: 'der' })
-    const compartilhado = diffieHellman({ privateKey: efemera.privateKey, publicKey: this.publica })
-    const chave = chaveSimetrica(compartilhado, efemeraDer, this.publicaDer, versao)
-    const iv = randomBytes(TAM_IV)
-    const c = createCipheriv('aes-256-gcm', chave, iv)
-    c.setAAD(aad(clinicaId, provedor, versao))
-    const corpo = Buffer.concat([c.update(segredo, 'utf8'), c.final()])
-    return { cifrado: Buffer.concat([efemeraDer, iv, c.getAuthTag(), corpo]), versao }
+    return selarCom(this.publica, this.publicaDer, clinicaId, provedor, segredo)
   }
 
   /** HMAC-SHA-256 hex, com o provedor na mensagem. Nunca reversível sem o pepper. */
@@ -134,24 +145,50 @@ export class SeloDeIntegracoes {
  */
 export class AberturaDeIntegracoes {
   private readonly privada: KeyObject
+  private readonly publica: KeyObject
   private readonly publicaDer: Buffer
   private readonly chaveDosIds: Buffer
   private readonly chaveDasReferencias: Buffer
 
   constructor(opcoes: { chavePrivada: string }) {
     this.privada = privadaDe(opcoes.chavePrivada)
-    this.publicaDer = createPublicKey(this.privada).export({ type: 'spki', format: 'der' })
+    this.publica = createPublicKey(this.privada)
+    this.publicaDer = this.publica.export({ type: 'spki', format: 'der' })
     const der = this.privada.export({ type: 'pkcs8', format: 'der' })
     this.chaveDosIds = Buffer.from(hkdfSync('sha256', der, ROTULO, 'ids-opacos:v1', 32))
     this.chaveDasReferencias = Buffer.from(hkdfSync('sha256', der, ROTULO, 'referencias:v1', 32))
   }
 
   /**
-   * `h:` + HMAC-SHA-256 hex de `clínica:provedor:tipo:id`. A clínica entra na
-   * mensagem: o mesmo paciente do MedX em duas clínicas dá dois ids.
+   * `h:` + HMAC-SHA-256 hex de `clínica:provedor:conta:tipo:id`. A clínica
+   * entra na mensagem: o mesmo paciente do MedX em duas clínicas dá dois ids.
+   * E a CONTA do MedX também (spec `medx-o-que-e-desta-clinica` R8, LG-6): o
+   * id 123 de uma conta não é o 123 de outra, e a clínica que muda de conta
+   * não casa o paciente novo com o vínculo antigo. "Trocar a chave da conta"
+   * não muda o `conta_do_medx_id`, então os vínculos continuam valendo.
+   *
+   * A fórmula não volta atrás: linhas `medx` gravadas antes dela deixam de
+   * casar (R11.2, conferido no deploy).
    */
-  idOpaco(clinicaId: string, provedor: string, tipo: 'agendamento' | 'paciente', id: string): string {
-    return `h:${createHmac('sha256', this.chaveDosIds).update(`${clinicaId}:${provedor}:${tipo}:${id}`).digest('hex')}`
+  idOpaco(
+    clinicaId: string,
+    provedor: string,
+    contaDoMedxId: string,
+    tipo: 'agendamento' | 'paciente',
+    id: string,
+  ): string {
+    return `h:${createHmac('sha256', this.chaveDosIds).update(`${clinicaId}:${provedor}:${contaDoMedxId}:${tipo}:${id}`).digest('hex')}`
+  }
+
+  /**
+   * Sela a chave do MedX DE NOVO, para outra clínica da mesma conta (spec
+   * `medx-o-que-e-desta-clinica` R1, SG-10): depois de um teste verde que
+   * caiu na mesma conta, a chave nova vai para cada clínica dela, com o AAD
+   * de cada uma (S-3). A pública é a da própria privada: o worker não precisa
+   * de variável nova, e a API continua sem a privada.
+   */
+  selar(clinicaId: string, provedor: string, segredo: string): { cifrado: Buffer; versao: number } {
+    return selarCom(this.publica, this.publicaDer, clinicaId, provedor, segredo)
   }
 
   /** O id do agendamento, selado para confirmar o sumiço por id (B.4). AAD com a clínica. */
@@ -199,5 +236,65 @@ export class AberturaDeIntegracoes {
     } catch {
       return null
     }
+  }
+}
+
+/**
+ * AS IMPRESSÕES DO MEDX POR GRUPO (spec `medx-o-que-e-desta-clinica` R1, R5,
+ * R8). HMAC-SHA-256 com o pepper de fora do banco (`FIR_INTEGRACOES_PEPPER`),
+ * uma chave derivada POR USO, com rótulo próprio: a impressão de um uso nunca
+ * é igual à de outro, mesmo com o mesmo texto.
+ *
+ * Pepper, e não a privada: quem grava a supressão é a API (que não tem a
+ * privada), e quem a consulta é o worker. Os dois têm o pepper. E girar a
+ * privada não pode mudar a identidade da conta do MedX.
+ *
+ *  - **unidade** (R1): `provedor | id | dígitos do documento`. O documento só
+ *    entra aqui e nunca é gravado; sem documento, a marca `-` (nunca dígito);
+ *  - **agendamento** (R5): `provedor | conta | id cru`, SEM a clínica — é ela
+ *    que faz o índice da posse cruzar as clínicas da conta;
+ *  - **supressão** (R8): telefone na forma de `telefoneDaSupressao` e nome
+ *    por `normalizarNome`. Grava a API ao desativar a pedido do titular.
+ */
+export class ImpressoesDeIntegracoes {
+  private readonly unidade: Buffer
+  private readonly agendamento: Buffer
+  private readonly telefone: Buffer
+  private readonly nome: Buffer
+
+  constructor(opcoes: { pepper: string }) {
+    const derivar = (uso: string) => Buffer.from(hkdfSync('sha256', opcoes.pepper, ROTULO, uso, 32))
+    this.unidade = derivar('fir:integracoes:unidade:v1')
+    this.agendamento = derivar('fir:integracoes:agendamento:v1')
+    this.telefone = derivar('fir:supressao:telefone:v1')
+    this.nome = derivar('fir:supressao:nome:v1')
+  }
+
+  static doAmbiente(ambiente: NodeJS.ProcessEnv = process.env): ImpressoesDeIntegracoes {
+    return new ImpressoesDeIntegracoes({ pepper: exigido(ambiente, 'FIR_INTEGRACOES_PEPPER', PEPPER_DE_DESENVOLVIMENTO) })
+  }
+
+  /** Hex de 64, como `impressoes_da_conta_do_medx.impressao_da_unidade`. */
+  daUnidade(provedor: string, unidadeId: string, documento: string | null): string {
+    const digitos = (documento ?? '').replace(/\D/g, '')
+    return createHmac('sha256', this.unidade)
+      .update(`${provedor}|${unidadeId}|${digitos === '' ? '-' : digitos}`)
+      .digest('hex')
+  }
+
+  /** `h:` + hex, como `posse_de_agendamento_externo.agendamento_hmac`. */
+  doAgendamento(provedor: string, contaDoMedxId: string, agendamentoId: string): string {
+    return `h:${createHmac('sha256', this.agendamento).update(`${provedor}|${contaDoMedxId}|${agendamentoId}`).digest('hex')}`
+  }
+
+  /** `null` sem DDD: oito dígitos iguais em DDDs diferentes são pessoas diferentes. */
+  supressaoPorTelefone(telefone: string): string | null {
+    const t = telefoneDaSupressao(telefone)
+    return t === null ? null : `h:${createHmac('sha256', this.telefone).update(t).digest('hex')}`
+  }
+
+  supressaoPorNome(nome: string): string | null {
+    const n = normalizarNome(nome)
+    return n === '' ? null : `h:${createHmac('sha256', this.nome).update(n).digest('hex')}`
   }
 }

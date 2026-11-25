@@ -350,6 +350,7 @@ const FONTE_LANCAMENTO = 'lancamento'
 export function FormularioDeMeta({
   clienteId,
   meta,
+  outrasMetas,
   indicadores,
   fontes,
   hoje,
@@ -358,6 +359,8 @@ export function FormularioDeMeta({
 }: {
   clienteId: string
   meta: MetaAvaliada | null
+  /** As metas da cliente, para avisar quando o indicador já é de outra. */
+  outrasMetas: readonly MetaAvaliada[]
   indicadores: readonly IndicadorParaMeta[]
   fontes: MetasDoClienteSaida['fontes']
   hoje: string
@@ -365,7 +368,9 @@ export function FormularioDeMeta({
   aoSalvar: (recado: string) => void
 }) {
   const [titulo, setTitulo] = useState(meta?.titulo ?? '')
-  const [indicadorId, setIndicadorId] = useState(meta?.indicadorId ?? (indicadores[0]?.id ?? '__novo'))
+  // Nada pré-escolhido (24/11): o primeiro da lista vinha marcado, e uma meta
+  // nova nascia, sem ninguém perceber, no indicador de outra meta.
+  const [indicadorId, setIndicadorId] = useState(meta?.indicadorId ?? (indicadores.length === 0 ? '__novo' : ''))
   const [novoNome, setNovoNome] = useState('')
   const [novaUnidade, setNovaUnidade] = useState<UnidadeDeIndicadorCarteira>('R$')
   const [tipo, setTipo] = useState(meta?.tipo ?? 'mensal')
@@ -383,8 +388,20 @@ export function FormularioDeMeta({
   const [confirmarExclusao, setConfirmarExclusao] = useState(false)
 
   const unidade: UnidadeDeIndicadorCarteira =
-    meta?.unidade ?? (indicadorId === '__novo' ? novaUnidade : (indicadores.find((i) => i.id === indicadorId)?.unidade ?? 'R$'))
+    indicadorId === '__novo'
+      ? novaUnidade
+      : (indicadores.find((i) => i.id === indicadorId)?.unidade ?? meta?.unidade ?? 'R$')
+  const trocouIndicador = meta !== null && indicadorId !== meta.indicadorId
+  const trocouUnidade = meta !== null && unidade !== meta.unidade
   const fontesDaUnidade = fontes.filter((f) => f.unidade === null || f.unidade === unidade)
+  // Duas metas lançadas no mesmo indicador gravariam na mesma linha: o
+  // lançamento da semana recusa. Avisar aqui, antes de salvar.
+  const conflito =
+    fonte === FONTE_LANCAMENTO && indicadorId !== '' && indicadorId !== '__novo'
+      ? (outrasMetas.find(
+          (o) => o.id !== meta?.id && o.indicadorId === indicadorId && o.status !== 'cancelada' && o.fonte === 'lancamento',
+        ) ?? null)
+      : null
 
   async function enviar(e: FormEvent) {
     e.preventDefault()
@@ -392,7 +409,10 @@ export function FormularioDeMeta({
     const inicialLido = inicial.trim() === '' ? null : lerDigitado(inicial, unidade)
     if (alvo.trim() !== '' && alvoLido === null) return setErro('Revise o valor alvo.')
     if (inicial.trim() !== '' && inicialLido === null) return setErro('Revise o valor no início.')
+    if (indicadorId === '') return setErro('Escolha o indicador, ou crie um novo.')
+    if (conflito !== null) return setErro(`A meta "${conflito.titulo}" já usa este indicador. Escolha outro ou crie um novo.`)
     if (meta === null && alvoLido === null) return setErro('Informe o valor alvo.')
+    if (trocouUnidade && alvoLido === null) return setErro('O novo indicador tem outra unidade: informe o valor alvo de novo.')
     if (tipo === 'prazo' && prazo === '') return setErro('Meta com prazo precisa da data final.')
     const comoAlvo = (v: { valor?: string; valorInteiro?: string } | null) =>
       v === null ? {} : v.valor !== undefined ? { valorMeta: v.valor } : { valorMetaInteiro: v.valorInteiro }
@@ -424,6 +444,11 @@ export function FormularioDeMeta({
         // Só o que mudou: reenviar um valor redigido (`null`) nunca apaga o guardado (A-6).
         const corpo: Record<string, unknown> = {
           ...(titulo !== meta.titulo ? { titulo } : {}),
+          ...(trocouIndicador
+            ? indicadorId === '__novo'
+              ? { novoIndicador: { nome: novoNome.trim() || titulo, unidade: novaUnidade } }
+              : { indicadorId }
+            : {}),
           ...(tipo !== meta.tipo ? { tipo } : {}),
           ...(agregacao !== meta.agregacao ? { agregacao } : {}),
           ...(sentido !== meta.sentido ? { sentido } : {}),
@@ -465,24 +490,31 @@ export function FormularioDeMeta({
           Meta
           <input value={titulo} onChange={(e) => setTitulo(e.target.value)} required maxLength={160} />
         </label>
-        {meta === null ? (
-          <label className="campo">
-            Indicador
-            <select value={indicadorId} onChange={(e) => setIndicadorId(e.target.value)}>
-              {indicadores.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.nome} ({i.unidade})
-                </option>
-              ))}
-              <option value="__novo">Novo indicador…</option>
-            </select>
-          </label>
-        ) : (
-          <p className="nota">
-            Indicador: {meta.indicadorNome} ({meta.unidade})
+        <label className="campo">
+          Indicador
+          <select value={indicadorId} onChange={(e) => setIndicadorId(e.target.value)} required>
+            {indicadorId === '' ? (
+              <option value="" disabled>
+                Escolha o indicador…
+              </option>
+            ) : null}
+            {indicadores.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.nome} ({i.unidade})
+              </option>
+            ))}
+            <option value="__novo">Novo indicador…</option>
+          </select>
+        </label>
+        {conflito !== null ? (
+          <p className="nota erro-do-painel" role="alert">
+            A meta “{conflito.titulo}” já usa este indicador. Duas metas no mesmo indicador não podem ser lançadas
+            juntas: escolha outro ou crie um novo.
           </p>
-        )}
-        {meta === null && indicadorId === '__novo' ? (
+        ) : trocouIndicador ? (
+          <p className="nota">Os números já lançados ficam no indicador anterior. A meta passa a contar os do novo.</p>
+        ) : null}
+        {indicadorId === '__novo' ? (
           <div className="meta-duas">
             <label className="campo">
               Nome do indicador
@@ -508,7 +540,7 @@ export function FormularioDeMeta({
               inputMode="decimal"
               value={alvo}
               onChange={(e) => setAlvo(e.target.value)}
-              placeholder={meta ? textoDoAlvo(meta) : ''}
+              placeholder={meta && !trocouUnidade ? textoDoAlvo(meta) : ''}
             />
           </label>
           <label className="campo">

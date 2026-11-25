@@ -3,10 +3,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { BancoService } from '../../banco/banco.service'
 import type { ClinicaId } from '../../banco/clinica-id'
 import { AGORA, type Cenario, desmontarCenario, FUSO, montarCenario } from '../../tarefas/__tests__/cenario'
-import { AberturaDeIntegracoes, SeloDeIntegracoes } from '../cofre-de-integracoes'
+import { AberturaDeIntegracoes, ImpressoesDeIntegracoes, SeloDeIntegracoes } from '../cofre-de-integracoes'
 import { ErroDoMedx, MENSAGENS_DO_MEDX } from './erros'
+import { escolherNoMedxParaTeste } from '../__tests__/escolha-de-teste'
 import { FaturamentoDoMedx, MENSAGENS_DO_FATURAMENTO } from './faturamento-do-medx'
 import { LeitorDoMedx } from './leitor-do-medx'
+import { RitmoDaContaDoMedx } from './ritmo-da-conta'
 import type { Pedido, Transporte } from './transporte'
 
 /**
@@ -17,6 +19,10 @@ import type { Pedido, Transporte } from './transporte'
  * hora cobre 01/09 a 24/10: 54 dias.
  */
 type Lanc = { pagamento: string | null; valor: string; faturaId?: number | null }
+
+/** A unidade escolhida (R4, R6): o MedX falso põe todo lançamento nela e filtra por `UnidadeId`. */
+const UNIDADE = 77
+const DOCUMENTO = '12.345.678/0001-90'
 
 const CHAVE = 'medx_chave_do_faturamento_0123456789ab'
 const DIAS_DA_HORARIA = 54
@@ -53,7 +59,8 @@ const paginaDe = (p: Pedido): string => {
       `{"id":${id},"vencimento":"2026-01-01","pagamento":${l.pagamento === null ? 'null' : `"${l.pagamento}"`},` +
       `"valorOriginal":${l.valor},"valorPago":7.77,"saldo":0,"tipo":"receber","status":"pago",` +
       `"paciente":{"id":9,"nome":"Paciente Secreta"},"conta":"Conta X","subgrupo":"Botox",` +
-      `"faturaId":${l.faturaId === undefined ? 900 + id : l.faturaId === null ? 'null' : l.faturaId}}`,
+      `"faturaId":${l.faturaId === undefined ? 900 + id : l.faturaId === null ? 'null' : l.faturaId},` +
+      `"unidade":{"id":${UNIDADE},"nome":"Unidade Centro"}}`,
   )
   return `{"items":[${items.join(',')}],"page":{"limit":${medx.porPagina},"hasMore":${hasMore},"nextCursor":${hasMore ? `"p${n + 1}"` : 'null'}}}`
 }
@@ -63,13 +70,31 @@ const transporte: Transporte = async (p) => {
   if (p.metodo === 'POST' && p.caminho === '/token') {
     return JSON.stringify({ accessToken: 'jwt', expiresInSeconds: 900, scope: medx.escopos })
   }
-  if (p.caminho === '/financas/lancamentos') return paginaDe(p)
+  if (p.caminho === '/financas/lancamentos') {
+    if (p.query?.['UnidadeId'] !== String(UNIDADE)) throw new Error('leitura sem o filtro da unidade')
+    return paginaDe(p)
+  }
+  if (p.caminho === '/financas/unidades') {
+    return JSON.stringify({
+      unidades: [{ id: UNIDADE, nome: 'Unidade Centro', documento: DOCUMENTO }],
+      page: { hasMore: false, nextCursor: null },
+    })
+  }
   throw new Error(`rota inesperada ${p.caminho}`)
 }
 
 const abertura = AberturaDeIntegracoes.doAmbiente()
+const impressoes = ImpressoesDeIntegracoes.doAmbiente()
 let leitor: LeitorDoMedx
-const ler = () => new FaturamentoDoMedx(banco, abertura, leitor, relogio).lerClinica(clinica, FUSO)
+const ler = () =>
+  new FaturamentoDoMedx(
+    banco,
+    abertura,
+    leitor,
+    relogio,
+    impressoes,
+    new RitmoDaContaDoMedx({ espacoMs: 0, porMinuto: 1000, porHora: 1000 }),
+  ).lerClinica(clinica, FUSO)
 
 type Linha = { dia: string; faturamento_lido: string; faturamento_exato: string; quantidade: number; lido_em: Date }
 const leituras = async (): Promise<Linha[]> =>
@@ -110,7 +135,8 @@ const pedidosDeLancamentos = () => pedidos.filter((p) => p.caminho === '/financa
 /** Marca a releitura completa como já feita hoje: o ciclo de teste é o de toda hora. */
 const releituraFeitaHoje = () =>
   c.migrate.query(
-    `UPDATE integracoes_da_clinica SET faturamento_releitura_em = $2, faturamento_fuso_lido = $3 WHERE clinica_id = $1`,
+    `UPDATE integracoes_da_clinica SET faturamento_releitura_em = $2, faturamento_fuso_lido = $3,
+            faturamento_escolha_lida = escolha_id WHERE clinica_id = $1`,
     [c.clinica, AGORA, FUSO],
   )
 
@@ -139,12 +165,16 @@ beforeEach(async () => {
   await c.migrate.query(
     `INSERT INTO integracoes_da_clinica
        (clinica_id, provedor, segredo_cifrado, segredo_versao, final_da_chave, impressao_da_chave,
-        termo_assinado_em, termo_assinado_por, termo_versao, verificacao, verificada_em, conta_externa_id,
-        escopos, unidades_externas, faturamento_ligado)
+        termo_assinado_em, termo_assinado_por, termo_versao, verificacao, verificada_em, usuario_externo_id,
+        escopos, unidades_externas)
      VALUES ($1, 'medx', $2, $3, '89ab', $4, '2026-10-01', 'Dra. X', 'v1', 'ok', now(), $5,
-             '{agenda:read,lancamentos:read}', 1, true)`,
+             '{agenda:read,lancamentos:read}', 1)`,
     [c.clinica, s.cifrado, s.versao, selo.impressao('medx', CHAVE), `conta-fat-${c.clinica}`],
   )
+  // A conta, a unidade e a autorização do titular (o que o T2 e o T3 gravam): sem elas, a CHECK não liga.
+  await escolherNoMedxParaTeste(c.migrate, c.clinica, { faturamento: true }, undefined, {
+    unidade: { id: String(UNIDADE), impressao: impressoes.daUnidade('medx', String(UNIDADE), DOCUMENTO) },
+  })
   await releituraFeitaHoje()
 })
 
@@ -187,6 +217,7 @@ describe('a leitura de toda hora', () => {
       // 31/08 00:00 a 25/10 23:59:59, no relógio do MedX (−03:00).
       PagamentoInicio: '2026-08-31T00:00:00',
       PagamentoFim: '2026-10-25T23:59:59',
+      UnidadeId: String(UNIDADE),
       Limit: '100',
     })
   })

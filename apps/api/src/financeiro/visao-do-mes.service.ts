@@ -184,6 +184,10 @@ export class VisaoDoMesService {
         medidaPor: medida.medidaPor,
         medido: medida.medido === null ? null : medida.medido.centavos.toString(),
         lidoEm: medida.lidoEm === null ? null : medida.lidoEm.toISOString(),
+        // Só na régua do MedX: qual unidade mede o mês, e desde quando (NG-4).
+        ...(medida.medidaPor === 'medx' && medida.unidadeDoMedx !== null
+          ? { unidadeDoMedx: { nome: medida.unidadeDoMedx.nome, desde: medida.unidadeDoMedx.desde.toISOString() } }
+          : {}),
         percentual: atingimento.percentual,
         aguardandoFechamento: medida.aguardando.centavos.toString(),
         diasAguardandoFechamento: medida.diasAguardandoSemHoje,

@@ -28,6 +28,12 @@ export type CompromissoLido = {
   readonly tipo?: 'Consulta agendada' | 'Procedimento agendado'
   /** Só do MedX: o id do agendamento SELADO, para confirmar sumiço por id (B.4). */
   readonly referencia?: Buffer
+  /**
+   * Só do MedX: a chave da POSSE do agendamento (R5, NG-7-v2) — HMAC da conta
+   * e do id cru, SEM a clínica. É ela que faz o mesmo agendamento colidir
+   * entre as clínicas da conta. Denylist da trilha.
+   */
+  readonly posse?: string
 }
 
 export type JanelaDeLeitura = {

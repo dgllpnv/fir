@@ -64,7 +64,10 @@ describe('leituras', () => {
     expect(u).toEqual({ id: '-7', nome: 'Integração FIR' })
   })
 
-  it('unidades: segue o cursor até o fim, conta as unidades e as empresas pelo documento', async () => {
+  const imp = (id: string, doc: string | null) => `imp:${id}:${(doc ?? '').replace(/\D/g, '')}`
+  const unidadesDe = async (leitor: LeitorDoMedx) => leitor.catalogoDeUnidades(await leitor.sessao('c1', 'i', 'k'), imp)
+
+  it('unidades: segue o cursor até o fim, conta as empresas pelo documento e devolve a impressão, nunca o documento', async () => {
     const { t, pedidos } = comToken((p) =>
       p.query?.['Cursor'] === undefined
         ? { unidades: [{ id: 1, nome: 'A', documento: '01.266.782/354' }], page: { hasMore: true, nextCursor: 'c2' } }
@@ -72,23 +75,85 @@ describe('leituras', () => {
     )
     const leitor = new LeitorDoMedx(t, () => 0)
     // A mesma empresa escrita com e sem pontuação, e uma unidade sem documento: uma empresa só.
-    expect(await leitor.unidades(await leitor.sessao('c1', 'i', 'k'))).toEqual({ quantas: 3, empresas: 1 })
+    const r = await unidadesDe(leitor)
+    expect(r.empresas).toBe(1)
+    expect(r.unidades.map((u) => [u.id, u.nome, u.impressao])).toEqual([
+      ['1', 'A', 'imp:1:01266782354'],
+      ['2', 'B', 'imp:2:01266782354'],
+      ['3', 'Geral', 'imp:3:'],
+    ])
+    expect(JSON.stringify(r)).not.toContain('documento')
     expect(pedidos.at(-1)?.bearer).toBe('jwt-1')
   })
 
-  it('unidades de documentos diferentes são empresas diferentes', async () => {
+  it('unidades: só a lista branca atravessa (R9); cnes, endereço, cep e telefone nunca', async () => {
     const { t } = comToken(() => ({
-      unidades: [{ id: 1, documento: '11.111.111/0001-11' }, { id: 2, documento: '22.222.222/0001-22' }, { id: 3 }],
+      unidades: [
+        {
+          id: -9,
+          nome: ' Clínica‮ Norte ',
+          municipio: 'Juazeiro',
+          uf: 'ba',
+          razaoSocial: 'Fulana de Tal ME',
+          documento: '11.111.111/0001-11',
+          cnes: '7654321',
+          endereco: 'Rua A, 1',
+          cep: '48900000',
+          smsDdd: '74',
+          smsTelefone: '999990000',
+        },
+        { id: 1, documento: '22.222.222/0001-22', uf: 'Bahia' },
+        { id: 1, nome: 'Repetida' },
+      ],
       page: { hasMore: false },
     }))
+    const r = await unidadesDe(new LeitorDoMedx(t, () => 0))
+    expect(r.unidades).toEqual([
+      { id: '-9', nome: 'Clínica Norte', municipio: 'Juazeiro', uf: 'BA', razaoSocial: 'Fulana de Tal ME', impressao: 'imp:-9:11111111000111' },
+      { id: '1', nome: 'Unidade 1', municipio: null, uf: null, razaoSocial: null, impressao: 'imp:1:22222222000122' },
+    ])
+    expect(r.empresas).toBe(2)
+    for (const proibido of ['7654321', 'Rua A', '48900000', '999990000', '11.111.111']) {
+      expect(JSON.stringify(r)).not.toContain(proibido)
+    }
+  })
+
+  it('setores: id e nome limpos, sem repetição; sem `page`, uma página só', async () => {
+    const { t, pedidos } = comToken(() => ({
+      setores: [
+        { id: 3, nome: 'Clínica\tNorte', smsDdd: '74', smsTelefone: '999990000' },
+        { id: 3, nome: 'De novo' },
+        { id: 4, nome: null },
+      ],
+    }))
     const leitor = new LeitorDoMedx(t, () => 0)
-    expect(await leitor.unidades(await leitor.sessao('c1', 'i', 'k'))).toEqual({ quantas: 3, empresas: 2 })
+    expect(await leitor.catalogoDeSetores(await leitor.sessao('c1', 'i', 'k'))).toEqual([
+      { id: '3', nome: 'Clínica Norte' },
+      { id: '4', nome: 'Setor 4' },
+    ])
+    expect(pedidos.at(-1)).toMatchObject({ metodo: 'GET', caminho: '/agenda/setores' })
+  })
+
+  it('tetos (R9): mais de 500 itens, ou páginas demais, abortam o catálogo inteiro', async () => {
+    const muitos = Array.from({ length: 501 }, (_, i) => ({ id: i + 1, nome: `U${i}` }))
+    const { t } = comToken((p) => (p.caminho === '/agenda/setores' ? { setores: muitos } : { unidades: muitos, page: { hasMore: false } }))
+    const leitor = new LeitorDoMedx(t, () => 0)
+    await expect(unidadesDe(leitor)).rejects.toMatchObject({ codigo: 'catalogo_grande' })
+    await expect(leitor.catalogoDeSetores(await leitor.sessao('c1', 'i', 'k'))).rejects.toMatchObject({ codigo: 'catalogo_grande' })
+    // Exatamente 500 cabe.
+    const { t: t500 } = comToken(() => ({ unidades: muitos.slice(0, 500), page: { hasMore: false } }))
+    expect((await unidadesDe(new LeitorDoMedx(t500, () => 0))).unidades).toHaveLength(500)
+
+    let n = 0
+    const { t: semFim, pedidos } = comToken(() => ({ unidades: [{ id: ++n }], page: { hasMore: true, nextCursor: `c${n}` } }))
+    await expect(unidadesDe(new LeitorDoMedx(semFim, () => 0))).rejects.toMatchObject({ codigo: 'contrato' })
+    expect(pedidos.filter((p) => p.caminho === '/financas/unidades')).toHaveLength(20)
   })
 
   it('cursor que se repete aborta (laço infinito)', async () => {
     const { t } = comToken(() => ({ unidades: [{ id: 1 }], page: { hasMore: true, nextCursor: 'mesmo' } }))
     const leitor = new LeitorDoMedx(t, () => 0)
-    await expect(leitor.unidades(await leitor.sessao('c1', 'i', 'k'))).rejects.toMatchObject({ codigo: 'contrato' })
+    await expect(unidadesDe(leitor)).rejects.toMatchObject({ codigo: 'contrato' })
   })
 
   it('lista nula, JSON quebrado ou página falhando no meio: erro, nunca resultado parcial', async () => {
@@ -102,7 +167,7 @@ describe('leituras', () => {
     ]) {
       const { t } = comToken(ruim)
       const leitor = new LeitorDoMedx(t, () => 0)
-      await expect(leitor.unidades(await leitor.sessao('c1', 'i', 'k'))).rejects.toBeInstanceOf(ErroDoMedx)
+      await expect(unidadesDe(leitor)).rejects.toBeInstanceOf(ErroDoMedx)
     }
   })
 })

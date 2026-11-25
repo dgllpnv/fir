@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { CampanhaNaLista } from './campanhas'
-import { DiaCivil, Uuid, centavosNaSaida } from './comum'
+import { DiaCivil, UnidadeDoMedxNoSelo, Uuid, centavosNaSaida } from './comum'
 
 /**
  * **Gestão › Painel geral** (MANUAL cap. 10) — a tela da CLÍNICA.
@@ -440,10 +440,15 @@ export const ConferenciaMedx = z
     arredondamentoDoMedx: centavosNaSaida,
     diasComDiferenca: z.array(DiaComDiferencaMedxFir),
     recorte: RecorteDeCaixa,
-    /** Algum dia do período (até hoje) ainda não foi lido do MedX. */
+    /**
+     * Algum dia do período (até hoje) ainda não foi lido do MedX — ou a
+     * unidade trocou e a releitura dela não terminou (NG-8).
+     */
     leituraIncompleta: z.boolean(),
     /** "Lido do MedX às HH:MM": a última leitura que cobriu o período. */
     lidoEm: z.string().datetime().nullable(),
+    /** Qual unidade do MedX é lida, e desde quando (R6, NG-4). */
+    unidadeDoMedx: UnidadeDoMedxNoSelo,
   })
   .strict()
 export type ConferenciaMedx = z.infer<typeof ConferenciaMedx>

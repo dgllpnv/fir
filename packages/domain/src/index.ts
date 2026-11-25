@@ -56,5 +56,7 @@ export * from './visao-geral-carteira'
 export * from './indicacao'
 export * from './nome-de-lista'
 export * from './faturamento-externo'
+// MedX por grupo (T6): a sugestão do setor da agenda pelo nome da unidade.
+export * from './sugestao-de-setor'
 // Indicadores & Insights (OKR, KPI e relatórios), T1.
 export * from './indicadores'

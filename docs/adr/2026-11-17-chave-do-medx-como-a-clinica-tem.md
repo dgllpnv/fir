@@ -17,7 +17,7 @@ O dono decidiu: **não dificultar para a clínica, e resolver do nosso lado.**
 
 1. **Escopo a mais não impede ligar.** Só o escopo que falta recusa: `agenda:read`, `contatos:details:read` e `financas:read`, e para o faturamento `lancamentos:read` ou `faturas:read`. O que sobra vai para o log como contagem, sem a lista.
 2. **O escopo de finanças não obriga mais a ligar o faturamento junto.** A clínica pode ligar só a agenda.
-3. **Unidades contam por empresa, não por unidade.**
+3. **Unidades contam por empresa, não por unidade.** *(Substituído em 24/11 pela ADR [unidades-do-medx-com-documentos-diferentes](2026-11-24-unidades-do-medx-com-documentos-diferentes.md): documentos diferentes também ligam.)*
    - O teste lê `financas/unidades` e compara o documento (só os dígitos) de cada unidade.
    - Uma unidade sem documento não conta como empresa nova.
    - Uma empresa, com uma ou várias filiais, liga.

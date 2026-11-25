@@ -218,7 +218,9 @@ Os números contam os movimentos registrados no período escolhido.`,
 - **Cancelado ou apagado no MedX:** o cartão vai para **Recontatar**, na tela Hoje, para alguém falar com a paciente. Nunca é cancelado sozinho.
 - **Paciente que ainda não existe aqui:** é cadastrada com o selo **Conferir cadastro**. Confira nome e telefone e salve a ficha. Paciente desativada não volta pela agenda.
 
-O que a equipe faz na ferramenta (confirmar, no-show, concluir, registrar orçamento) **nunca é desfeito** pela leitura. E nada volta para o MedX: confirmação e falta ficam registradas só aqui.`,
+O que a equipe faz na ferramenta (confirmar, no-show, concluir, registrar orçamento) **nunca é desfeito** pela leitura. E nada volta para o MedX: confirmação e falta ficam registradas só aqui.
+
+Quando o suporte da Firmare ajusta qual parte do MedX é desta clínica, duas listas podem aparecer em **Hoje** e na **Jornada do paciente**, e nada sai delas sozinho: **Saíram do filtro da agenda** (consultas futuras que deixaram de vir da agenda do MedX desta clínica; **Manter sem agenda** deixa o cartão como está, e ele para de seguir o MedX) e **Cartões para revisar** (cartões que vieram de uma configuração errada; **Manter** se a consulta é desta clínica). Nas duas, **Excluir** é a exclusão de sempre, com a mesma confirmação.`,
       },
       {
         titulo: 'Cancelar e excluir',
@@ -545,7 +547,9 @@ Exemplo: toxina botulínica, repetir a cada 4 meses, contato 15 dias antes.`,
         titulo: 'Faturamento no MedX',
         texto: `Com o faturamento do MedX ligado, o Painel mostra o **Faturamento no MedX** ao lado do recebido na ferramenta, com a hora da última leitura, a **Diferença MedX − FIR** (positiva: o MedX registrou mais) e os dias em que os dois discordam.
 
-Os dois números ficam **lado a lado e nunca se somam**: o do MedX não entra no caixa, na receita nem no LTV. "Leitura incompleta" quer dizer que algum dia do período ainda não foi lido do MedX. Quando a meta de faturamento é medida pelo MedX, a Visão do mês avisa "Medida pelo faturamento lido do MedX".`,
+Os dois números ficam **lado a lado e nunca se somam**: o do MedX não entra no caixa, na receita nem no LTV. "Leitura incompleta" quer dizer que algum dia do período ainda não foi lido do MedX. Quando a meta de faturamento é medida pelo MedX, a Visão do mês avisa "Medida pelo faturamento lido do MedX".
+
+Uma conta do MedX pode ter várias clínicas, e a ferramenta lê **só a clínica do MedX escolhida para esta clínica**. Ao lado de "Lido do MedX" aparece qual é ela e **desde quando** vale ("Clínica do MedX: Centro, desde 20/11/2026"). Quando o suporte da Firmare troca essa escolha, o faturamento do MedX e as metas medidas por ele passam a usar a clínica nova **em todos os meses, inclusive os fechados**: é por isso que um número antigo pode mudar.`,
       },
     ],
   },

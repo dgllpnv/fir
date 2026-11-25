@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { apagarPacientesDaExportacaoDeTeste } from '../banco/limpeza-de-teste'
+import { escolherNoMedxParaTeste } from '../integracoes/__tests__/escolha-de-teste'
 import {
   AGORA,
   type Cenario,
@@ -149,15 +150,18 @@ describe('validador — régua da série (T5)', () => {
     await c.migrate.query(
       `INSERT INTO integracoes_da_clinica
          (clinica_id, provedor, termo_assinado_em, termo_assinado_por, termo_versao, verificacao, verificada_em,
-          conta_externa_id, faturamento_ligado, faturamento_ultimo_sucesso_em, faturamento_releitura_em, meta_medida_por)
-       VALUES ($1, 'medx', '2026-10-01', 'Dra. X', 'v1', 'ok', now(), $2, true, $3, $3, 'medx')`,
+          usuario_externo_id, faturamento_ultimo_sucesso_em, faturamento_releitura_em, meta_medida_por)
+       VALUES ($1, 'medx', '2026-10-01', 'Dra. X', 'v1', 'ok', now(), $2, $3, $3, 'medx')`,
       [c.clinica, `conta-validador-${c.clinica}`, AGORA],
     )
+    // A conta, a unidade e a autorização do titular (T2, T3): sem elas, a CHECK não liga.
+    await escolherNoMedxParaTeste(c.migrate, c.clinica, { faturamento: true }, undefined, { lida: true })
     for (let d = 1; d <= 24; d++) {
       await c.migrate.query(
         `INSERT INTO leituras_de_faturamento_externo
-           (clinica_id, provedor, dia, faturamento_lido, faturamento_exato, quantidade_de_pagamentos, lido_em, leitura_id)
-         VALUES ($1, 'medx', $2, 20000, 2000000, 1, $3, gen_random_uuid())`,
+           (clinica_id, provedor, dia, faturamento_lido, faturamento_exato, quantidade_de_pagamentos, lido_em, leitura_id, escolha_id)
+         VALUES ($1, 'medx', $2, 20000, 2000000, 1, $3, gen_random_uuid(),
+               (SELECT escolha_id FROM integracoes_da_clinica WHERE clinica_id = $1))`,
         [c.clinica, `2026-10-${String(d).padStart(2, '0')}`, AGORA],
       )
     }

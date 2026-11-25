@@ -397,10 +397,23 @@ export const AJUDA: readonly PerguntaDaAjuda[] = [
     chaves: 'medx cancelou desmarcou cancelamento recontatar sumiu agenda',
   },
   {
+    tema: 'Rotina e tarefas',
+    pergunta: 'Apareceu “Saíram do filtro da agenda” ou “Cartões para revisar”. O que faço?',
+    resposta: 'As duas listas aparecem em Hoje e na Jornada do paciente quando o suporte da Firmare ajusta qual parte do MedX é desta clínica. Em “Saíram do filtro da agenda”, a consulta deixou de vir da agenda do MedX desta clínica: toque em “Manter sem agenda” para o cartão ficar como está (ele para de seguir o MedX) ou em “Excluir”. Em “Cartões para revisar”, o cartão veio de uma configuração errada: “Manter” se a consulta é desta clínica, “Excluir” se não é. Nada sai sozinho, e excluir é a exclusão de sempre.',
+    chaves: 'medx sairam filtro agenda revisar revisao manter sem agenda excluir cartao configuracao errada',
+  },
+  {
     tema: 'Gestão',
     pergunta: 'Onde vejo se a agenda do MedX está funcionando?',
     resposta: 'Em Configurações › Agenda do sistema: aparece “Ligada ao MedX”, para quem vão os cartões, a última leitura, o último sucesso e as últimas leituras. “Sincronizar agora” pede uma leitura na hora. Se a última leitura falhou, nenhum cartão foi mexido. Ligar, desligar ou mudar a integração é com o suporte da Firmare.',
     chaves: 'medx agenda sistema integracao leitura falhou sincronizar configuracoes',
+    gestao: true,
+  },
+  {
+    tema: 'Gestão',
+    pergunta: 'O faturamento do MedX de um mês antigo mudou. Por quê?',
+    resposta: 'A ferramenta lê só a clínica do MedX escolhida para esta clínica, e o Painel mostra qual é ela e desde quando vale, ao lado de “Lido do MedX”. Se o suporte da Firmare trocou essa escolha (porque estava errada), o faturamento do MedX e as metas medidas por ele são recalculados com a clínica nova em todos os meses, inclusive os fechados. O caixa da ferramenta não muda: o número do MedX nunca entra nele.',
+    chaves: 'medx faturamento mudou mes antigo fechado meta recalculada clinica unidade escolha desde',
     gestao: true,
   },
 

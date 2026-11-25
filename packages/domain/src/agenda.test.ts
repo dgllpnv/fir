@@ -9,6 +9,7 @@ import {
   motivoParaIgnorar,
   PALAVRAS_PARA_IGNORAR_PADRAO,
   podeConsiderarRemocoes,
+  telefoneDaSupressao,
   telefoneNacional,
   tipoDoCompromisso,
   urlDaAgenda,
@@ -50,6 +51,39 @@ describe('telefone', () => {
         expect(mesmoTelefone(a, fmt)).toBe(true)
         const b = `${outro[0]}${outro[1] ? '9' : ''}${outro[2]}`
         expect(mesmoTelefone(a, b)).toBe(mesmoTelefone(b, a))
+      }),
+    )
+  })
+
+  it('a forma da supressão: uma só por celular, com ou sem o nono dígito, e nada sem DDD', () => {
+    expect(telefoneDaSupressao('+55 (71) 99999-0000')).toBe('7199990000')
+    expect(telefoneDaSupressao('71 9999-0000')).toBe('7199990000')
+    expect(telefoneDaSupressao('(71) 3333-4444')).toBe('7133334444')
+    expect(telefoneDaSupressao('9999-0000')).toBeNull()
+    expect(telefoneDaSupressao('')).toBeNull()
+    expect(telefoneDaSupressao('719999900001234')).toBeNull()
+  })
+
+  it('property: a forma da supressão é igual EXATAMENTE quando mesmoTelefone casa (o HMAC não perde nem inventa casamento)', () => {
+    const numero = fc.tuple(
+      fc.integer({ min: 11, max: 99 }),
+      fc.boolean(),
+      fc.stringMatching(/^[2-9]\d{7}$/),
+      fc.boolean(),
+    )
+    const texto = ([ddd, nono, resto, formatar]: [number, boolean, string, boolean]) =>
+      formatar
+        ? `+55 (${ddd}) ${nono ? '9' : ''}${resto.slice(0, 4)}-${resto.slice(4)}`
+        : `${ddd}${nono ? '9' : ''}${resto}`
+    fc.assert(
+      fc.property(numero, numero, fc.boolean(), (x, y, mesmoNumero) => {
+        const a = texto(x)
+        // Metade das vezes, o mesmo número com outra formatação e outro nono dígito.
+        const b = mesmoNumero ? texto([x[0], y[1], x[2], y[3]]) : texto(y)
+        const fa = telefoneDaSupressao(a)
+        const fb = telefoneDaSupressao(b)
+        expect(fa).not.toBeNull()
+        expect(fa === fb).toBe(mesmoTelefone(a, b))
       }),
     )
   })

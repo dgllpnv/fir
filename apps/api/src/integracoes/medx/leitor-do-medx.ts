@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { idDoMedx, nomeSeguro } from './borda-do-medx'
 import { ErroDoMedx } from './erros'
 import type { Pedido, Transporte } from './transporte'
 
@@ -37,12 +38,57 @@ const UsuarioAtual = z.object({
   nome: z.string().max(400).nullable().optional(),
 })
 
-// Da unidade, só o id e o documento (CNPJ ou CPF de quem a mantém), que só
-// servem para contar as empresas aqui dentro: nunca são gravados.
+// A LISTA BRANCA do catálogo (spec `medx-o-que-e-desta-clinica` R9, SG-5):
+// da unidade, id, nome, município, UF, razão social e o documento — este só
+// para a impressão (R1), dentro deste arquivo, e nunca devolvido. Do setor,
+// id e nome. O resto (`cnes`, endereço, `cep`, `smsDdd`, `smsTelefone`) o
+// Zod descarta (`strip`) antes de qualquer código ver.
+const texto = z.string().max(400).nullable().optional()
 const Unidades = z.object({
-  unidades: z.array(z.object({ id: z.number().int(), documento: z.string().max(40).nullable().optional() })),
+  unidades: z.array(
+    z.object({
+      id: z.number().int(),
+      nome: texto,
+      municipio: texto,
+      uf: texto,
+      razaoSocial: texto,
+      documento: z.string().max(40).nullable().optional(),
+    }),
+  ),
   page: Pagina,
 })
+// O OpenAPI não descreve a paginação de `/agenda/setores`: sem `page`, é uma
+// página só (a calibração C.0, passo 1, confere a forma com a chave real).
+const Setores = z.object({
+  setores: z.array(z.object({ id: z.number().int(), nome: texto })),
+  page: Pagina.default({ hasMore: false }),
+})
+
+/** Teto de itens por catálogo (R9). Acima dele, nada é gravado. */
+export const MAXIMO_DO_CATALOGO = 500
+/** Teto de páginas por catálogo: 500 itens com `Limit=100` são 5 páginas. */
+export const MAXIMO_DE_PAGINAS_DO_CATALOGO = 20
+
+/** Uma unidade do MedX como sai daqui: com a impressão, nunca com o documento. */
+export type UnidadeDoCatalogo = {
+  readonly id: string
+  readonly nome: string
+  readonly municipio: string | null
+  readonly uf: string | null
+  readonly razaoSocial: string | null
+  readonly impressao: string
+}
+export type SetorDoCatalogo = { readonly id: string; readonly nome: string }
+
+const idSeguro = (n: number): string => {
+  const id = idDoMedx(n)
+  if (id === null) throw new ErroDoMedx('contrato')
+  return id
+}
+const ou = (t: string | null | undefined, teto: number): string | null => {
+  const limpo = nomeSeguro(t).slice(0, teto).trim()
+  return limpo === '' ? null : limpo
+}
 
 export type Sessao = {
   readonly jwt: string
@@ -112,21 +158,68 @@ export class LeitorDoMedx {
   }
 
   /**
-   * Quantas unidades o usuário alcança, e de quantas EMPRESAS elas são: o
-   * documento só com os dígitos, e a unidade sem documento (a "Geral" do MedX)
-   * não conta empresa nova. Duas filiais da mesma clínica são uma empresa.
+   * O catálogo das unidades que o usuário alcança (R1, R9), sem repetição de
+   * id, e de quantas EMPRESAS elas são (só a contagem, para o log). O
+   * documento entra em `impressaoDe` e em nenhum outro lugar: o que sai daqui
+   * tem a impressão, nunca o documento. Nomes por `nomeSeguro` (S-15). Mais
+   * de 500 itens, ou páginas demais, abortam: nada parcial.
    */
-  async unidades(s: Sessao): Promise<{ quantas: number; empresas: number }> {
-    let quantas = 0
+  async catalogoDeUnidades(
+    s: Sessao,
+    impressaoDe: (unidadeId: string, documento: string | null) => string,
+  ): Promise<{ unidades: UnidadeDoCatalogo[]; empresas: number }> {
+    const porId = new Map<string, UnidadeDoCatalogo>()
     const documentos = new Set<string>()
-    await this.paginar(s, '/financas/unidades', { Limit: '100' }, Unidades, (p) => {
-      quantas += p.unidades.length
-      for (const u of p.unidades) {
-        const digitos = (u.documento ?? '').replace(/\D/g, '')
-        if (digitos !== '') documentos.add(digitos)
-      }
-    })
-    return { quantas, empresas: documentos.size }
+    let lidos = 0
+    await this.paginar(
+      s,
+      '/financas/unidades',
+      { Limit: '100' },
+      Unidades,
+      (p) => {
+        lidos += p.unidades.length
+        if (lidos > MAXIMO_DO_CATALOGO) throw new ErroDoMedx('catalogo_grande')
+        for (const u of p.unidades) {
+          const id = idSeguro(u.id)
+          const digitos = (u.documento ?? '').replace(/\D/g, '')
+          if (digitos !== '') documentos.add(digitos)
+          if (porId.has(id)) continue
+          const uf = nomeSeguro(u.uf).toUpperCase()
+          porId.set(id, {
+            id,
+            nome: ou(u.nome, 200) ?? `Unidade ${id}`,
+            municipio: ou(u.municipio, 100),
+            uf: /^[A-Z]{2}$/.test(uf) ? uf : null,
+            razaoSocial: ou(u.razaoSocial, 200),
+            impressao: impressaoDe(id, u.documento ?? null),
+          })
+        }
+      },
+      { maximoDePaginas: MAXIMO_DE_PAGINAS_DO_CATALOGO },
+    )
+    return { unidades: [...porId.values()], empresas: documentos.size }
+  }
+
+  /** O catálogo dos setores da agenda (R9): id e nome, com os mesmos tetos. */
+  async catalogoDeSetores(s: Sessao): Promise<SetorDoCatalogo[]> {
+    const porId = new Map<string, SetorDoCatalogo>()
+    let lidos = 0
+    await this.paginar(
+      s,
+      '/agenda/setores',
+      { Limit: '100' },
+      Setores,
+      (p) => {
+        lidos += p.setores.length
+        if (lidos > MAXIMO_DO_CATALOGO) throw new ErroDoMedx('catalogo_grande')
+        for (const x of p.setores) {
+          const id = idSeguro(x.id)
+          if (!porId.has(id)) porId.set(id, { id, nome: ou(x.nome, 200) ?? `Setor ${id}` })
+        }
+      },
+      { maximoDePaginas: MAXIMO_DE_PAGINAS_DO_CATALOGO },
+    )
+    return [...porId.values()]
   }
 
   /** Um recurso só (`GET`), validado. 404 lança `ErroDoMedx('nao_encontrado')`. */
@@ -143,14 +236,15 @@ export class LeitorDoMedx {
     s: Sessao,
     caminho: string,
     query: Readonly<Record<string, string>>,
-    esquema: z.ZodType<T>,
+    esquema: z.ZodType<T, z.ZodTypeDef, unknown>,
     aoLer: (pagina: T) => void,
-    opcoes: { decimais?: readonly string[] } = {},
+    opcoes: { decimais?: readonly string[]; maximoDePaginas?: number } = {},
   ): Promise<void> {
     const decimais = new Set(opcoes.decimais ?? [])
     const vistos = new Set<string>()
     let cursor: string | undefined
-    for (let n = 0; n < MAXIMO_DE_PAGINAS; n++) {
+    const maximo = Math.min(opcoes.maximoDePaginas ?? MAXIMO_DE_PAGINAS, MAXIMO_DE_PAGINAS)
+    for (let n = 0; n < maximo; n++) {
       const pagina = this.ler(
         esquema,
         await this.get(s, caminho, cursor === undefined ? query : { ...query, Cursor: cursor }),
@@ -179,7 +273,7 @@ export class LeitorDoMedx {
    * `JSON.parse` lê `1.005` como 1,00 e o parecer de números (N-B4) proíbe que
    * ele seja usado. Quem lê o texto é `Dinheiro.deDecimalExterno`.
    */
-  private ler<T>(esquema: z.ZodType<T>, texto: string, decimais: ReadonlySet<string> = new Set()): T {
+  private ler<T>(esquema: z.ZodType<T, z.ZodTypeDef, unknown>, texto: string, decimais: ReadonlySet<string> = new Set()): T {
     let bruto: unknown
     try {
       bruto =

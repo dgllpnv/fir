@@ -1,6 +1,7 @@
 import type { Painel, PercentualDaMeta, VisaoDoMes } from '@fir/contracts'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { declararAtorSistema } from '../../banco/limpeza-de-teste'
+import { escolherNoMedxParaTeste } from '../__tests__/escolha-de-teste'
 import { AGORA, botar, type Cenario, desmontarCenario, montarCenario, pegar } from '../../tarefas/__tests__/cenario'
 
 /**
@@ -25,8 +26,9 @@ const lerVisao = async () => (await pegar(c, '/v1/visao-do-mes', { mes: MES }, '
 const medx = async (dia: string, centavos: number, exato = centavos * 100) =>
   c.migrate.query(
     `INSERT INTO leituras_de_faturamento_externo
-       (clinica_id, provedor, dia, faturamento_lido, faturamento_exato, quantidade_de_pagamentos, lido_em, leitura_id)
-     VALUES ($1, 'medx', $2, $3, $4, $5, $6, gen_random_uuid())`,
+       (clinica_id, provedor, dia, faturamento_lido, faturamento_exato, quantidade_de_pagamentos, lido_em, leitura_id, escolha_id)
+     VALUES ($1, 'medx', $2, $3, $4, $5, $6, gen_random_uuid(),
+             (SELECT escolha_id FROM integracoes_da_clinica WHERE clinica_id = $1))`,
     [c.clinica, dia, centavos, exato, centavos === 0 ? 0 : 1, AGORA],
   )
 const fir = async (instante: string, valor: number) =>
@@ -61,10 +63,12 @@ beforeEach(async () => {
   await c.migrate.query(
     `INSERT INTO integracoes_da_clinica
        (clinica_id, provedor, termo_assinado_em, termo_assinado_por, termo_versao, verificacao, verificada_em,
-        conta_externa_id, faturamento_ligado, faturamento_ultimo_sucesso_em, faturamento_releitura_em)
-     VALUES ($1, 'medx', '2026-10-01', 'Dra. X', 'v1', 'ok', now(), $2, true, $3, $3)`,
+        usuario_externo_id, faturamento_ultimo_sucesso_em, faturamento_releitura_em)
+     VALUES ($1, 'medx', '2026-10-01', 'Dra. X', 'v1', 'ok', now(), $2, $3, $3)`,
     [c.clinica, `conta-ind-${c.clinica}`, AGORA],
   )
+  // A conta, a unidade e a autorização do titular (T2, T3): sem elas, a CHECK não liga.
+  await escolherNoMedxParaTeste(c.migrate, c.clinica, { faturamento: true }, undefined, { lida: true })
   for (let d = 1; d <= 24; d++) {
     const dia = `2026-10-${String(d).padStart(2, '0')}`
     await medx(dia, d === 20 ? 15001 : d === 21 ? 10000 : d === 24 ? 7777 : 0, d === 20 ? 1500050 : undefined)
@@ -94,6 +98,8 @@ describe('Faturamento no MedX e Conferência MedX × FIR (Painel)', () => {
       recorte: { ateODia: '2026-10-21', diasSemCaixa: 1 },
       leituraIncompleta: false,
       lidoEm: AGORA.toISOString(),
+      // Junto do selo "lido do MedX": qual unidade e desde quando (R6, NG-4).
+      unidadeDoMedx: { nome: 'Unidade de teste', desde: expect.any(String) },
     })
   })
 
@@ -173,6 +179,7 @@ describe('a meta medida pelo MedX (N-B6)', () => {
       medidaPor: 'medx',
       medido: '25001',
       lidoEm: AGORA.toISOString(),
+      unidadeDoMedx: { nome: 'Unidade de teste', desde: expect.any(String) },
       percentual: 50,
       // O de hoje (55,55) nunca sai: com o caixa aberto, é o esperado (regra 6).
       aguardandoFechamento: '0',
@@ -218,6 +225,8 @@ describe('a meta medida pelo MedX (N-B6)', () => {
       medidaPor: 'medx',
       medido: null,
       lidoEm: AGORA.toISOString(),
+      // Não é dinheiro: a unidade atravessa sem `valores`.
+      unidadeDoMedx: { nome: 'Unidade de teste', desde: expect.any(String) },
       // ADR 2026-11-17-meta-medida-pelos-dias-de-caixa: 50% (era 66%).
       percentual: 50,
       // O valor aguardando é dinheiro: a redação o apaga. A contagem atravessa.

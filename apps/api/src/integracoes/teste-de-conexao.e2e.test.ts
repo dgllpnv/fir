@@ -1,9 +1,10 @@
+import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { BancoService } from '../banco/banco.service'
 import { type ClinicaId, clinicaIdDeFonteConfiavel } from '../banco/clinica-id'
 import { type Cenario, desmontarCenario, montarCenario } from '../tarefas/__tests__/cenario'
-import { AberturaDeIntegracoes, SeloDeIntegracoes } from './cofre-de-integracoes'
+import { AberturaDeIntegracoes, ImpressoesDeIntegracoes, SeloDeIntegracoes } from './cofre-de-integracoes'
 import { ErroDoMedx } from './medx/erros'
 import { LeitorDoMedx } from './medx/leitor-do-medx'
 import type { Pedido, Transporte } from './medx/transporte'
@@ -20,7 +21,14 @@ let clinica: ClinicaId
 let outra: ClinicaId
 const selo = SeloDeIntegracoes.doAmbiente()
 
-let medx: { escopos: string; usuario: unknown; unidades: unknown[]; catalogo: unknown; falha?: ErroDoMedx }
+let medx: {
+  escopos: string
+  usuario: unknown
+  unidades: unknown[]
+  setores: unknown[]
+  catalogo: unknown
+  falha?: ErroDoMedx
+}
 const pedidos: Pedido[] = []
 const transporte: Transporte = async (p) => {
   pedidos.push(p)
@@ -28,13 +36,30 @@ const transporte: Transporte = async (p) => {
   if (p.caminho === '/token') return JSON.stringify({ accessToken: 'jwt', expiresInSeconds: 900, scope: medx.escopos })
   if (p.caminho === '/agenda/usuario-atual') return JSON.stringify(medx.usuario)
   if (p.caminho === '/financas/unidades') return JSON.stringify({ unidades: medx.unidades, page: { hasMore: false } })
+  if (p.caminho === '/agenda/setores') return JSON.stringify({ setores: medx.setores, page: { hasMore: false } })
   if (p.caminho === '/agenda/catalogos') {
     if (medx.catalogo instanceof ErroDoMedx) throw medx.catalogo
     return JSON.stringify(medx.catalogo)
   }
   throw new Error(`rota inesperada ${p.caminho}`)
 }
-const executor = () => new TesteDeConexao(banco, AberturaDeIntegracoes.doAmbiente(), new LeitorDoMedx(transporte))
+const executor = () =>
+  new TesteDeConexao(banco, AberturaDeIntegracoes.doAmbiente(), new LeitorDoMedx(transporte), ImpressoesDeIntegracoes.doAmbiente())
+// A impressão da unidade é GLOBAL (R1): ids e documentos novos a cada teste,
+// para nenhum teste cair na conta do MedX de outro (nem de outra rodada).
+const uid = () => 1_000_000 + randomBytes(3).readUIntBE(0, 3)
+const doc = () => String(randomBytes(6).readUIntBE(0, 6)).padStart(14, '0')
+
+/** As contas do MedX que o teste criou saem junto com as integrações. */
+async function limpar() {
+  const contas = await c.migrate.query<{ id: string }>(
+    'SELECT DISTINCT conta_do_medx_id AS id FROM integracoes_da_clinica WHERE clinica_id = ANY($1) AND conta_do_medx_id IS NOT NULL',
+    [[c.clinica, c.outraClinica]],
+  )
+  await c.migrate.query('DELETE FROM catalogo_do_teste WHERE clinica_id = ANY($1)', [[c.clinica, c.outraClinica]])
+  await c.migrate.query('DELETE FROM integracoes_da_clinica WHERE clinica_id = ANY($1)', [[c.clinica, c.outraClinica]])
+  await c.migrate.query('DELETE FROM contas_do_medx WHERE id = ANY($1::uuid[])', [contas.rows.map((r) => r.id)])
+}
 
 async function gravarChave(clinicaId: ClinicaId, chave = CHAVE, seladaPara: string = clinicaId) {
   const s = selo.selar(seladaPara, 'medx', chave)
@@ -44,7 +69,7 @@ async function gravarChave(clinicaId: ClinicaId, chave = CHAVE, seladaPara: stri
         verificacao_pedida_em, termo_assinado_em, termo_assinado_por, termo_versao)
      VALUES ($1, 'medx', $2, $3, $4, $5, 'nao_verificada', now(), '2026-11-16', 'Dra. X', 'v1')
      ON CONFLICT (clinica_id) DO UPDATE SET segredo_cifrado = $2, segredo_versao = $3, final_da_chave = $4,
-       impressao_da_chave = $5, verificacao = 'nao_verificada', conta_externa_id = NULL, agenda_ligada = false,
+       impressao_da_chave = $5, verificacao = 'nao_verificada', usuario_externo_id = NULL, agenda_ligada = false,
        faturamento_ligado = false, verificacao_pedida_em = now()`,
     [clinicaId, s.cifrado, s.versao, chave.slice(-4), selo.impressao('medx', chave)],
   )
@@ -52,7 +77,7 @@ async function gravarChave(clinicaId: ClinicaId, chave = CHAVE, seladaPara: stri
 const linha = async (clinicaId: ClinicaId) =>
   (
     await c.migrate.query(
-      `SELECT verificacao, conta_externa_id, usuario_externo_nome, escopos, unidades_externas, ultimo_erro,
+      `SELECT verificacao, usuario_externo_id, usuario_externo_nome, escopos, unidades_externas, ultimo_erro,
               agenda_ligada, catalogo_de_status, verificada_em IS NOT NULL AND verificada_em >= verificacao_pedida_em AS respondida
          FROM integracoes_da_clinica WHERE clinica_id = $1`,
       [clinicaId],
@@ -66,16 +91,17 @@ beforeAll(async () => {
   outra = clinicaIdDeFonteConfiavel(c.outraClinica)
 })
 afterAll(async () => {
-  await c.migrate.query('DELETE FROM integracoes_da_clinica WHERE clinica_id = ANY($1)', [[c.clinica, c.outraClinica]])
+  await limpar()
   await banco.onModuleDestroy()
   await desmontarCenario(c)
 })
 beforeEach(async () => {
-  await c.migrate.query('DELETE FROM integracoes_da_clinica WHERE clinica_id = ANY($1)', [[c.clinica, c.outraClinica]])
+  await limpar()
   medx = {
     escopos: 'agenda:read contatos:details:read financas:read',
     usuario: { id: 42, nome: 'Integração FIR', conselho: 'CRM 1/BA' },
-    unidades: [{ id: 1, nome: 'Matriz', documento: '00.000.000/0001-00' }],
+    unidades: [{ id: uid(), nome: 'Matriz', documento: doc() }],
+    setores: [{ id: uid(), nome: 'Matriz' }],
     catalogo: {
       status: [
         { id: 0, nome: 'Agendado' },
@@ -94,7 +120,7 @@ describe('Testar conexão, no worker', () => {
     expect(await executor().executar(clinica)).toBe('ok')
     expect(await linha(clinica)).toMatchObject({
       verificacao: 'ok',
-      conta_externa_id: '42',
+      usuario_externo_id: '42',
       usuario_externo_nome: 'Integração FIR',
       escopos: ['agenda:read', 'contatos:details:read', 'financas:read'],
       unidades_externas: 1,
@@ -105,6 +131,7 @@ describe('Testar conexão, no worker', () => {
       '/token',
       '/agenda/usuario-atual',
       '/financas/unidades',
+      '/agenda/setores',
       '/agenda/catalogos',
     ])
     expect(pedidos[0]?.corpo).toEqual({ integrationToken: CHAVE })
@@ -142,7 +169,7 @@ describe('Testar conexão, no worker', () => {
     medx.escopos += ' agenda:write prontuario:summary:read lancamentos:read'
     expect(await executor().executar(clinica)).toBe('ok')
     const l = await linha(clinica)
-    expect(l).toMatchObject({ verificacao: 'ok', conta_externa_id: '42', ultimo_erro: '' })
+    expect(l).toMatchObject({ verificacao: 'ok', usuario_externo_id: '42', ultimo_erro: '' })
     expect(l.escopos).toContain('agenda:write')
     // Mesmo com escrita na chave, o teste só fez leituras.
     expect(pedidos.filter((p) => p.metodo !== 'GET').map((p) => p.caminho)).toEqual(['/token'])
@@ -157,23 +184,21 @@ describe('Testar conexão, no worker', () => {
 
   it('várias unidades da MESMA empresa ligam (mesmo documento, ou sem documento)', async () => {
     await gravarChave(clinica)
+    const mesmo = doc()
     medx.unidades = [
-      { id: -9, nome: 'Juazeiro', documento: '012.667.823-54' },
-      { id: -8, nome: 'Fortaleza', documento: '01266782354' },
-      { id: 1, nome: 'Geral', documento: null },
+      { id: -uid(), nome: 'Juazeiro', documento: `${mesmo.slice(0, 3)}.${mesmo.slice(3)}` },
+      { id: -uid(), nome: 'Fortaleza', documento: mesmo },
+      { id: uid(), nome: 'Geral', documento: null },
     ]
     expect(await executor().executar(clinica)).toBe('ok')
     expect(await linha(clinica)).toMatchObject({ verificacao: 'ok', unidades_externas: 3, ultimo_erro: '' })
   })
 
-  it('unidades de empresas diferentes recusam: seria o dinheiro de outra clínica', async () => {
+  it('unidades com documentos diferentes também ligam: a chave só enxerga a conta da própria clínica (ADR 2026-11-24)', async () => {
     await gravarChave(clinica)
-    medx.unidades = [
-      { id: 1, documento: '11.111.111/0001-11' },
-      { id: 2, documento: '22.222.222/0001-22' },
-    ]
-    expect(await executor().executar(clinica)).toBe('recusada')
-    expect((await linha(clinica)).ultimo_erro).toMatch(/mais de uma empresa/)
+    medx.unidades = [{ id: uid(), documento: doc() }, { id: uid(), documento: doc() }, { id: uid(), documento: doc() }]
+    expect(await executor().executar(clinica)).toBe('ok')
+    expect(await linha(clinica)).toMatchObject({ verificacao: 'ok', unidades_externas: 3, ultimo_erro: '' })
   })
 
   it('nenhuma unidade recusa', async () => {
@@ -199,12 +224,16 @@ describe('Testar conexão, no worker', () => {
     expect(pedidos).toHaveLength(0)
   })
 
-  it('a mesma conta do MedX em duas clínicas: a segunda é recusada (S-6)', async () => {
+  it('o mesmo usuário do MedX em duas clínicas sem grupo comum: a R2 recusa no banco, com a mensagem única (SG-4)', async () => {
     await gravarChave(clinica)
     expect(await executor().executar(clinica)).toBe('ok')
-    await gravarChave(outra, 'medx_outra_chave_mesma_conta_999999')
+    await gravarChave(outra)
     expect(await executor().executar(outra)).toBe('recusada')
-    expect((await linha(outra)).ultimo_erro).toMatch(/outra clínica/)
+    expect(await linha(outra)).toMatchObject({
+      verificacao: 'recusada',
+      usuario_externo_id: null,
+      ultimo_erro: 'Esta conta do MedX não pode ser usada nesta clínica.',
+    })
   })
 
   it('sem chave, nada acontece', async () => {
@@ -212,12 +241,21 @@ describe('Testar conexão, no worker', () => {
     expect(pedidos).toHaveLength(0)
   })
 
-  it('fir_integracoes não reescreve o segredo nem o termo', async () => {
+  // O segredo passou a ser do worker na 0116 (SG-10: a propagação da chave da
+  // conta), sob o gatilho da chave vigente. O termo e a autorização do
+  // titular continuam do Operador; o `escolha_id`, do banco. (Desligar as
+  // ligações o worker sempre pôde: o teste recusado desliga.)
+  it('fir_integracoes não reescreve o termo, a autorização do titular nem o escolha_id', async () => {
     const cli = new pg.Client({ connectionString: 'postgresql://fir_integracoes:fir_local_dev@127.0.0.1:4832/fir' })
     await cli.connect()
     try {
-      await expect(cli.query(`UPDATE integracoes_da_clinica SET segredo_cifrado = NULL`)).rejects.toMatchObject({ code: '42501' })
-      await expect(cli.query(`UPDATE integracoes_da_clinica SET termo_versao = 'x'`)).rejects.toMatchObject({ code: '42501' })
+      for (const sql of [
+        `UPDATE integracoes_da_clinica SET termo_versao = 'x'`,
+        `UPDATE integracoes_da_clinica SET autorizacao_conta_do_medx_id = NULL`,
+        `UPDATE integracoes_da_clinica SET escolha_id = gen_random_uuid()`,
+      ]) {
+        await expect(cli.query(sql)).rejects.toMatchObject({ code: '42501' })
+      }
     } finally {
       await cli.end()
     }

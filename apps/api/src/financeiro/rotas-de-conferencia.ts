@@ -289,6 +289,25 @@ export const ROTAS_FORA_DA_CONFERENCIA: readonly RotaForaDaConferencia[] = [
       'lido do MedX nunca passa pelo painel (spec integracao-medx C.11).',
   },
   {
+    caminho: '/v1/superadmin/clinicas/:clinicaId/integracoes/catalogo',
+    razao:
+      'O instantâneo do último Testar conexão: unidades (id, nome, cidade, razão social) e ' +
+      'setores do MedX (spec medx-o-que-e-desta-clinica R9). Catálogo, sem valor, sem ' +
+      'caixa e sem dia.',
+  },
+  {
+    caminho: '/v1/superadmin/clinicas/:clinicaId/integracoes/escolhas-anteriores',
+    razao:
+      'As escolhas anteriores do MedX desta clínica (spec medx-o-que-e-desta-clinica LG-7, T6c): ' +
+      'nome da unidade e do setor, quando valeu e quantos cartões abertos. Sem valor, sem caixa e sem dia.',
+  },
+  {
+    caminho: '/v1/superadmin/clinicas/:clinicaId/integracoes/alertas',
+    razao:
+      'Os alertas ao Operador do MedX (spec medx-o-que-e-desta-clinica R10.1, T6c): tipo do catálogo, ' +
+      'frase fixa e instantes. Sem valor, sem caixa e sem dia.',
+  },
+  {
     caminho: '/v1/superadmin/clinicas/:clinicaId/pessoas/:pessoaId',
     razao: 'A ficha de uma pessoa, com os mesmos campos da lista acima.',
   },
@@ -360,6 +379,8 @@ export const ROTAS_FORA_DA_CONFERENCIA: readonly RotaForaDaConferencia[] = [
   { caminho: '/v1/carteira/clientes/:id/previa-do-portal', razao: '"Ver como a cliente" (G8 3D, O9): a seção do portal com mensalidades e campanhas redigidas pela carteira. Nenhum esperado de caixa nem de contagem.' },
   { caminho: '/v1/carteira/clientes/:id/acessos-do-portal', razao: 'As contas do portal de uma cliente (G8 3D, V7/O10): nome, usuário, ativação. Nenhum valor.' },
   { caminho: '/v1/agenda-externa', razao: 'A configuração da agenda do sistema (ADR 0019): link mascarado, responsável e contagens da última leitura. Nenhum valor, nenhum agregado de caixa.' },
+  { caminho: '/v1/agenda-externa/cartoes-em-revisao', razao: 'Os cartões da agenda do MedX em revisão (spec medx-o-que-e-desta-clinica LG-7, T6a): id, descrição, paciente, dia e hora do cartão. Nenhum valor, nenhum agregado de caixa.' },
+  { caminho: '/v1/agenda-externa/fora-do-filtro', razao: 'As consultas que saíram do filtro da agenda (NG-7 b, T6a): id, descrição, paciente, dia, hora e início. Nenhum valor, nenhum agregado de caixa.' },
   { caminho: '/v1/unidades', razao: 'As unidades da clínica. Nenhum valor.' },
   {
     caminho: '/v1/pessoas',

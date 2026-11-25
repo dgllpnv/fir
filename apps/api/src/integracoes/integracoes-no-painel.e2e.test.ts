@@ -9,6 +9,7 @@ import { hashDeSenha } from '../autenticacao/senha'
 import { apagarClinicaDeTeste, apagarOperadorDeTeste, declararAtorSistema } from '../banco/limpeza-de-teste'
 import { registrarCookie } from '../main'
 import { AberturaDeIntegracoes } from './cofre-de-integracoes'
+import { escolherNoMedxParaTeste } from './__tests__/escolha-de-teste'
 import { PEDIDO_DE_TESTE_DE_INTEGRACAO } from './integracoes-no-painel.service'
 
 /**
@@ -57,16 +58,27 @@ async function novaClinica(): Promise<string> {
   return id
 }
 
-/** O que o worker (T2) gravaria depois de um teste verde. */
-async function simularVerificacaoOk(clinicaId: string, escopos: string[], conta = `conta-${clinicaId}`, unidades = 1) {
+/**
+ * O que o worker (T2) e o painel (T3) gravariam depois de um teste verde: o
+ * usuário, a conta do MedX, a escolha e a autorização do titular (0116).
+ * `escolher: false` para no teste verde, sem conta nem escolha.
+ */
+async function simularVerificacaoOk(
+  clinicaId: string,
+  escopos: string[],
+  usuario = `usuario-${clinicaId}`,
+  unidades = 1,
+  escolher = true,
+) {
   await declararAtorSistema(migrate)
   await migrate.query(
     `UPDATE integracoes_da_clinica
-        SET verificacao = 'ok', verificada_em = now(), conta_externa_id = $2,
+        SET verificacao = 'ok', verificada_em = now(), usuario_externo_id = $2,
             usuario_externo_nome = 'Integração FIR', escopos = $3, unidades_externas = $4
       WHERE clinica_id = $1`,
-    [clinicaId, conta, escopos, unidades],
+    [clinicaId, usuario, escopos, unidades],
   )
+  if (escolher) await escolherNoMedxParaTeste(migrate, clinicaId)
 }
 
 const termo = { assinadoEm: '2026-11-16', assinadoPor: 'Dra. Responsável', versao: 'v1' }
@@ -132,6 +144,11 @@ describe('a chave (A.2, A.7, A.8)', () => {
       agenda: null,
       termo: null,
       ultimoErro: '',
+      escolha: null,
+      autorizacaoDoTitular: null,
+      contaNoGrupo: null,
+      temConta: false,
+      clinicasDaConta: [],
     })
   })
 
@@ -157,10 +174,9 @@ describe('a chave (A.2, A.7, A.8)', () => {
     expect(abertura.abrir(clinicas[0]!, 'medx', linha.segredo_cifrado, linha.segredo_versao)).toBeNull()
   })
 
-  it('a mesma chave em outra clínica é recusada (S-6)', async () => {
+  it('a mesma chave em outra clínica é aceita: quem decide se a conta vale aqui é o banco, ao ligar (0116, R2)', async () => {
     const id = await novaClinica()
-    const r = await http().put(rota(id, '/chave')).set('Cookie', painel).send({ chave: TOKEN }).expect(409)
-    expect(r.body.message).toMatch(/outra clínica/)
+    await http().put(rota(id, '/chave')).set('Cookie', painel).send({ chave: TOKEN }).expect(200)
   })
 
   it('chave com espaço é 400', async () => {
@@ -225,6 +241,25 @@ describe('termo, verificação e ligações (A.0, A.3, A.6)', () => {
     expect(f.body.message).toMatch(/finanças/)
   })
 
+  it('teste verde sem a escolha não liga; com a escolha e sem a autorização do titular da conta, também não (R4, R7)', async () => {
+    const id = await novaClinica()
+    await http().put(rota(id, '/chave')).set('Cookie', painel).send({ chave: `medx_${randomBytes(20).toString('hex')}` }).expect(200)
+    await http().put(rota(id, '/termo')).set('Cookie', painel).send(termo).expect(200)
+    await simularVerificacaoOk(id, ['agenda:read', 'lancamentos:read'], undefined, 1, false)
+    const semEscolha = await http().put(rota(id, '/ligacoes')).set('Cookie', painel).send({ agenda: true, faturamento: false }).expect(409)
+    expect(semEscolha.body.message).toMatch(/Escolha qual clínica do MedX é esta/)
+
+    await escolherNoMedxParaTeste(migrate, id)
+    await migrate.query(
+      `UPDATE integracoes_da_clinica SET autorizacao_titular_nome = NULL, autorizacao_assinada_por = NULL,
+              autorizacao_em = NULL, autorizacao_versao = NULL, autorizacao_conta_do_medx_id = NULL
+        WHERE clinica_id = $1`,
+      [id],
+    )
+    const semAutorizacao = await http().put(rota(id, '/ligacoes')).set('Cookie', painel).send({ agenda: true, faturamento: true }).expect(409)
+    expect(semAutorizacao.body.message).toMatch(/autorização do titular/)
+  })
+
   it('a chave como a clínica tem (permissões a mais, várias unidades da mesma empresa): liga só a agenda, e depois o faturamento', async () => {
     const id = await novaClinica()
     await http().put(rota(id, '/chave')).set('Cookie', painel).send({ chave: `medx_${randomBytes(20).toString('hex')}` }).expect(200)
@@ -232,7 +267,7 @@ describe('termo, verificação e ligações (A.0, A.3, A.6)', () => {
     await simularVerificacaoOk(
       id,
       ['agenda:read', 'agenda:write', 'contatos:details:read', 'financas:read', 'lancamentos:read', 'prontuario:summary:read'],
-      `conta-${id}`,
+      `usuario-${id}`,
       3,
     )
     const r = await http().put(rota(id, '/ligacoes')).set('Cookie', painel).send({ agenda: true, faturamento: false }).expect(200)

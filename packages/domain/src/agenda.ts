@@ -47,6 +47,19 @@ export function mesmoTelefone(a: string, b: string): boolean {
   return semNono(x) === semNono(y)
 }
 
+/**
+ * O telefone na forma da SUPRESSÃO de quem pediu para sair (spec
+ * `medx-o-que-e-desta-clinica` R8, LG-8): UMA forma por celular, para virar
+ * HMAC. O HMAC só casa texto igual, então a forma tem de juntar exatamente o
+ * que `mesmoTelefone` junta — nacional, e sem o nono dígito. Sem DDD, `null`:
+ * oito dígitos iguais em DDDs diferentes são pessoas diferentes.
+ */
+export function telefoneDaSupressao(texto: string): string | null {
+  const n = telefoneNacional(texto)
+  if (n.length < 10 || n.length > 11) return null
+  return n.length === 11 && n[2] === '9' ? n.slice(0, 2) + n.slice(3) : n
+}
+
 /** Os 8 finais: o pré-filtro que o banco consegue usar antes de `mesmoTelefone`. */
 export function finalDoTelefone(texto: string): string | null {
   const d = telefoneNacional(texto)

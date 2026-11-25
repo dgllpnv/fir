@@ -808,15 +808,29 @@ Os compromissos do iCal ficam com `provedor = 'ical'`. Ao ligar o MedX numa clí
 O HMAC dos ids do MedX e a referência selada derivam de `FIR_INTEGRACOES_CHAVE_PRIVADA` (ADR `2026-11-16-agenda-do-medx-provedor-e-confirmacao`, decisão 3). Uma privada nova faz a agenda ver todo agendamento como novo (cartões em dobro), perde os vínculos de paciente e a supressão, e não abre as referências seladas. Perder a privada já obriga a recolar a chave de todas as clínicas (spec A.2).
 **Gatilho:** qualquer plano de girar ou recuperar a privada. Antes dele, um script de rotação que recalcula os HMACs com as duas chaves em mãos.
 
-### D-L4 · Retenção dos vínculos do MedX sem job
+### D-L4 · Retenção dos vínculos do MedX sem job — PAGA para o MedX (0116, 2026-11-24)
 
-`pacientes_externos` (vínculo e supressão) tem prazo de "integração ligada + 90 dias" (`docs/compliance/retencao.md`), mas o job que apaga não existe. Enquanto a integração estiver ligada, o prazo não corre. O registro de ciclo (1 ano) já é apagado pelo próprio ciclo.
-**Gatilho:** a primeira clínica que desliga o MedX ou encerra o contrato. O job tem de manter a **supressão** de quem pediu para sair enquanto a clínica tiver o MedX (B.7), e apagar o resto.
+`pacientes_externos` (vínculo e supressão) tem prazo de "integração ligada + 90 dias" (`docs/compliance/retencao.md`). **Paga pelo job diário `retencao-do-medx` do worker-agenda** (função `aplicar_retencao_do_medx()` da 0116, spec `medx-o-que-e-desta-clinica` R10): apaga os vínculos de outra conta do MedX, e todos os vínculos 90 dias depois de a integração ficar sem conta (`sem_conta_desde`). A **supressão** (vínculo sem paciente) fica, como manda a B.7. O registro de ciclo (1 ano) já é apagado pelo próprio ciclo.
+**O que ainda não está coberto:** o relógio é "sem conta", não "desligada". Uma integração que continua com a conta e só tem a agenda desligada não tem prazo correndo. **Gatilho:** a primeira clínica que desliga a agenda do MedX mantendo a chave por mais de 90 dias.
 
-### D-L5 · Retenção do faturamento lido do MedX sem job
+### D-L5 · Retenção do faturamento lido do MedX sem job — PAGA EM PARTE (0116)
 
-`leituras_de_faturamento_externo` e `historico_de_faturamento_externo` (0095) têm prazo de "integração ligada + 2 anos" (`docs/compliance/retencao.md`), e nada apaga. São totais por dia, sem paciente: o custo de esperar é volume, não exposição.
-**Gatilho:** o mesmo da D-L4. Os dois jobs podem ser um só.
+`leituras_de_faturamento_externo` e `historico_de_faturamento_externo` (0095) têm prazo de "integração ligada + 2 anos" (`docs/compliance/retencao.md`). Desde a 0116, o job diário da D-L4 apaga o faturamento de **escolha inativa** há 90 dias, inclusive as linhas de antes do filtro (`escolha_id NULL`, R11.1). O da escolha **ativa** continua sem prazo aplicado: são totais por dia, sem paciente, e o custo de esperar é volume, não exposição.
+**Gatilho:** a primeira clínica que desliga o faturamento por mais de 2 anos mantendo a escolha.
+
+### ~~D-L6 · A proposta "saíram do filtro da agenda" não tem tela nem o botão "manter" (T4, 2026-11-25)~~ — **PAGA no lado do servidor (T6a, 2026-11-25)**
+
+**Paga:** `GET /v1/agenda-externa/fora-do-filtro` lista as consultas da proposta, item a item, pela MESMA condição da contagem `foraDoFiltro` (`agenda/proposta-do-filtro.ts`, usada pela rodada e pela rota); `PUT /v1/agenda-externa/fora-do-filtro/:tarefaId` decide **manter sem agenda** (`compromissos_externos.mantido_sem_agenda_em`/`_por`, migration 0121) ou **excluir** (o caminho de sempre, `excluirNaTransacao`). As duas liberam a posse na hora, pela mesma função que a rodada usa. A tela dos cartões em revisão (LG-7) também ganhou as rotas (`/v1/agenda-externa/cartoes-em-revisao`). Testes: `agenda/revisao-da-agenda.e2e.test.ts`. **Falta só a tela** (`apps/web`, T6). `paraConferir` não precisa de tela: a tarefa "Conferir esta consulta" já aparece na lista de tarefas de quem responde pela agenda (provado no mesmo arquivo). `suprimidos` e `deOutraClinica` continuam só contagem, de propósito: não há o que a recepção decida sobre eles.
+
+O texto original:
+
+A troca de setor (spec `medx-o-que-e-desta-clinica` R5, NG-7 b) marca os compromissos `fora_do_filtro_em` e o resumo da agenda passa a contar `foraDoFiltro` ("N consultas saíram do filtro da agenda"). A recepção decide pelo que já existe no cartão — excluir, ou movê-lo para fora de agendado/confirmado —, e a rodada seguinte libera a posse. **Falta:** a tela que lista essas consultas (hoje só a contagem, em `ultimoResumo`, que a tela da agenda ainda não mostra) e a ação explícita "manter como cartão sem agenda", que libere a posse sem mexer no cartão. Até lá, quem quer manter o cartão segura a posse até a consulta passar, e a clínica que passou a ler o setor não cria o cartão dela (é o que a R5 manda, "até lá"). O mesmo vale para `paraConferir`, `suprimidos` e `deOutraClinica`.
+**Gatilho:** a primeira troca de setor numa clínica com consultas futuras, ou o T6 (tela de Integrações), o que vier primeiro. Junto com a tela dos cartões em revisão (LG-7), que o T3 deixou como ticket novo.
+
+### D-L7 · O cartão que "foi para outra clínica do MedX" e volta não reabre sozinho (T4, 2026-11-25)
+
+O agendamento que vai para o setor de outra clínica encerra o cartão daqui (NG-7 a). Se ele voltar para o setor desta clínica, o compromisso volta ao filtro (com a posse), mas o cartão continua encerrado: a conciliação não reabre o que está fora de agendado/confirmado. A recepção reabre à mão.
+**Gatilho:** o primeiro relato de consulta que foi e voltou entre duas clínicas do MedX.
 
 ### D-I1 · A perda de estoque do KPI usa o custo ATUAL do item
 

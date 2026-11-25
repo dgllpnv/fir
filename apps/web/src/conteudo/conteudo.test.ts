@@ -27,10 +27,12 @@ const tudoDoManual = MANUAL.flatMap((c) =>
 const TUDO = `${tudoDaAjuda}\n${tudoDoManual}`
 
 describe('o conteúdo é o dela, inteiro', () => {
-  it('15 capítulos, 104 seções, 77 perguntas', () => {
+  it('15 capítulos, 104 seções, 79 perguntas', () => {
     expect(MANUAL).toHaveLength(15)
     expect(MANUAL.reduce((n, c) => n + c.secoes.length, 0)).toBe(104)
-    expect(AJUDA).toHaveLength(77)
+    // A 78ª (T6 do MedX por grupo): por que o faturamento do MedX de um mês antigo mudou.
+    // A 79ª (T6d): as listas "Saíram do filtro da agenda" e "Cartões para revisar".
+    expect(AJUDA).toHaveLength(79)
   })
 
   /**

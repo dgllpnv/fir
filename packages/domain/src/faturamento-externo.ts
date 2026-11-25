@@ -1,3 +1,5 @@
+import { type ErroDeDominio, erro, ok, type Result } from './resultado'
+
 /**
  * O FATURAMENTO LIDO DE UM SISTEMA DE FORA (MedX), por dia.
  *
@@ -42,6 +44,57 @@ export function totaisPorDia(pagamentos: readonly PagamentoExterno[], dias: read
   return [...porDia.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([dia, t]) => ({ dia, ...t }))
+}
+
+/**
+ * A unidade de um lançamento do MedX como ele a deu: o id (texto do inteiro
+ * COM SINAL — negativo é unidade válida) ou `null`, que é "sem unidade"
+ * (`unidade` nulo ou ausente, e só isso; spec `medx-o-que-e-desta-clinica` R6).
+ */
+export type ComUnidade = { readonly unidade: string | null }
+
+export type ForaDaUnidade = ErroDeDominio & { readonly codigo: 'fora_da_unidade'; readonly fora: number }
+
+/**
+ * **A CONFERÊNCIA DO FILTRO POR UNIDADE** (R6, NG-2, SG-7). A leitura pede
+ * `UnidadeId = unidade`; o que volta só vale se TODO item for dela. Um só sem
+ * unidade, ou de outra, prova que o filtro não foi aplicado (ou que ele filtra
+ * pela unidade da fatura, não do lançamento): a leitura inteira é recusada,
+ * com a contagem dos de fora. Ignorar só esses itens contaria o resto da
+ * conta como desta clínica.
+ */
+export function daUnidade<T extends ComUnidade>(itens: readonly T[], unidade: string): Result<readonly T[], ForaDaUnidade> {
+  const fora = itens.filter((x) => x.unidade !== unidade).length
+  if (fora > 0) {
+    return erro({
+      codigo: 'fora_da_unidade',
+      mensagem: `${fora} lançamento(s) de fora da unidade pedida`,
+      fora,
+    })
+  }
+  return ok(itens)
+}
+
+/**
+ * **A PARTIÇÃO DA CONTA POR UNIDADE** (C.0 passo 3, NG-6): cada item cai em
+ * exatamente um grupo — o da unidade dele, ou "sem unidade". É a régua da
+ * calibração ("fora de todas as clínicas") e das propriedades de partição.
+ */
+export function porUnidade<T extends ComUnidade>(
+  itens: readonly T[],
+): { readonly porUnidade: ReadonlyMap<string, readonly T[]>; readonly semUnidade: readonly T[] } {
+  const grupos = new Map<string, T[]>()
+  const sem: T[] = []
+  for (const x of itens) {
+    if (x.unidade === null) {
+      sem.push(x)
+      continue
+    }
+    const g = grupos.get(x.unidade)
+    if (g === undefined) grupos.set(x.unidade, [x])
+    else g.push(x)
+  }
+  return { porUnidade: grupos, semUnidade: sem }
 }
 
 /**

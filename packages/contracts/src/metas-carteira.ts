@@ -255,6 +255,16 @@ export type CriarMetaDoClienteEntrada = z.infer<typeof CriarMetaDoClienteEntrada
 export const EditarMetaDoClienteEntrada = z
   .object({
     titulo: z.string().trim().min(1).max(160).optional(),
+    /**
+     * Trocar o indicador (24/11): uma meta criada no indicador errado, ou no
+     * mesmo de outra meta, se corrige aqui. Os lançamentos ficam no indicador
+     * antigo; a meta passa a ler os do novo. Um ou outro, nunca os dois.
+     */
+    indicadorId: Uuid.optional(),
+    novoIndicador: z
+      .object({ nome: z.string().trim().min(1).max(120), unidade: UnidadeDeIndicadorCarteira })
+      .strict()
+      .optional(),
     tipo: TipoDeMetaCarteira.optional(),
     agregacao: AgregacaoDeMetaCarteira.optional(),
     sentido: SentidoDeIndicador.optional(),
@@ -268,6 +278,10 @@ export const EditarMetaDoClienteEntrada = z
     status: StatusDeMetaCarteira.optional(),
   })
   .strict()
+  .refine((d) => !(d.indicadorId !== undefined && d.novoIndicador !== undefined), {
+    message: 'Escolha um indicador ou crie um novo.',
+    path: ['indicadorId'],
+  })
 export type EditarMetaDoClienteEntrada = z.infer<typeof EditarMetaDoClienteEntrada>
 
 /**

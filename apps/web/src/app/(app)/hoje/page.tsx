@@ -36,6 +36,7 @@ export default async function Hoje() {
       podeValores={temPerm(quem, perfis, 'valores')}
       podePacientes={temPerm(quem, perfis, 'pacientes')}
       podeIndicadores={temPerm(quem, perfis, 'indicadores')}
+      podeJornada={temPerm(quem, perfis, 'jornada')}
       {...(inicial === null ? {} : { inicial: { caminho: CAMINHO_INICIAL, dados: inicial } })}
     />
   )

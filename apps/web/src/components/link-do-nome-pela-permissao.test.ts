@@ -26,7 +26,12 @@ vi.mock('@/lib/dados', () => ({
             (caminho.startsWith('v1/jornada/recebimentos-diretos') ||
               caminho.startsWith('v1/jornada/programas-em-andamento'))
           ? { itens: [], restantes: 0 }
-          : resposta.atual,
+          : // As duas listas da agenda do MedX (T6d), vazias: não desenham nada.
+            caminho === 'v1/agenda-externa/cartoes-em-revisao'
+            ? { cartoes: [] }
+            : caminho === 'v1/agenda-externa/fora-do-filtro'
+              ? { consultas: [] }
+              : resposta.atual,
     carregando: false,
     erro: null,
     recarregar: () => {},

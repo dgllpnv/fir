@@ -23,6 +23,13 @@ export const CRON_AGENDA = '*/15 * * * *'
  */
 export const JOB_FATURAMENTO = 'faturamento'
 export const CRON_FATURAMENTO = '5 * * * *'
+/**
+ * A retenção do MedX por grupo (spec medx-o-que-e-desta-clinica R10): uma vez
+ * por dia, às 06:35 UTC — de madrugada no Brasil, fora do minuto da agenda e
+ * do faturamento.
+ */
+export const JOB_RETENCAO_DO_MEDX = 'retencao-do-medx'
+export const CRON_RETENCAO_DO_MEDX = '35 6 * * *'
 
 export function novaConexaoRedis(): IORedis {
   const url = process.env['REDIS_URL'] ?? 'redis://127.0.0.1:4879'
@@ -52,6 +59,16 @@ export async function agendarRepeticao(fila: Queue): Promise<void> {
       repeat: { pattern: CRON_FATURAMENTO, tz: 'UTC' },
       removeOnComplete: { count: 50 },
       removeOnFail: { count: 100 },
+    },
+  )
+  await fila.add(
+    JOB_RETENCAO_DO_MEDX,
+    {},
+    {
+      jobId: JOB_RETENCAO_DO_MEDX,
+      repeat: { pattern: CRON_RETENCAO_DO_MEDX, tz: 'UTC' },
+      removeOnComplete: { count: 30 },
+      removeOnFail: { count: 30 },
     },
   )
 }

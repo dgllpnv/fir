@@ -11,6 +11,7 @@ import { centavos as centavosDoTexto } from '@/lib/financeiro'
 import { diaEmTexto, linkDeWhatsApp, plural, rotuloDoDia } from '@/lib/formato'
 import { CartaoDeSessao, concluirSessao } from './programas/cartao-de-sessao'
 import { CartaoDeTarefa } from './cartao-de-tarefa'
+import { RevisaoDaAgenda } from './jornada/revisao-da-agenda'
 import { Carregando, Erro, Toast } from './estados'
 import { PainelDeEdicao } from './painel-de-edicao'
 import { Semana } from './semana'
@@ -38,6 +39,7 @@ export function TelaHoje({
   podeValores,
   podePacientes,
   podeIndicadores = false,
+  podeJornada = false,
   inicial,
 }: {
   eu: string
@@ -49,6 +51,11 @@ export function TelaHoje({
   podePacientes: boolean
   /** `temPerm(…, 'indicadores')`: o bloco "Indicadores da semana" (1.9 H). A rota recusa do mesmo jeito. */
   podeIndicadores?: boolean
+  /**
+   * `temPerm(…, 'jornada')`: as listas "Saíram do filtro da agenda" e
+   * "Cartões para revisar" do MedX (T6d). As rotas exigem a mesma chave.
+   */
+  podeJornada?: boolean
   /** O que o servidor já trouxe para o caminho padrão. Ver `DadoInicial`. */
   inicial?: DadoInicial<HojeComProgramas>
 }) {
@@ -244,6 +251,13 @@ export function TelaHoje({
               {dados.recontatar.map((t) => cartao(t))}
             </div>
           )}
+
+          {/*
+            A AGENDA DO MEDX QUE PEDE DECISÃO (T6d) — logo depois de
+            Recontatar, porque é da mesma natureza: cartões que alguém precisa
+            olhar e decidir. Vazias, as listas não ocupam espaço.
+          */}
+          {podeJornada ? <RevisaoDaAgenda avisar={setRecado} aoDecidir={recarregar} /> : null}
 
           {/*
             PRÓXIMOS PASSOS — só quando o dia navegado é hoje, como no

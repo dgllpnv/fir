@@ -221,6 +221,10 @@ services:
       # próprio, sem BYPASSRLS, e a privada que só ele tem.
       DATABASE_URL_INTEGRACOES: ${DATABASE_URL_INTEGRACOES:?rode ./provisionar-integracoes.sh}
       FIR_INTEGRACOES_CHAVE_PRIVADA: ${FIR_INTEGRACOES_CHAVE_PRIVADA:?rode ./implantar.sh}
+      # O pepper das impressões do MedX por grupo (0116): a impressão da
+      # unidade, o HMAC do agendamento e a supressão por telefone e nome. O
+      # mesmo da API, que grava a supressão ao desativar a pedido.
+      FIR_INTEGRACOES_PEPPER: ${FIR_INTEGRACOES_PEPPER:?rode ./implantar.sh}
       # A base da API do MedX: constante por ambiente, nunca por clínica (S-10).
       # https e porta 443, validados na subida do worker.
       MEDX_API_BASE: ${MEDX_API_BASE:-https://integracao-app.medx.med.br}

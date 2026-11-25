@@ -15,10 +15,12 @@ import {
   pegar,
   postar,
 } from '../../tarefas/__tests__/cenario'
-import { AberturaDeIntegracoes, SeloDeIntegracoes } from '../cofre-de-integracoes'
+import { AberturaDeIntegracoes, ImpressoesDeIntegracoes, SeloDeIntegracoes } from '../cofre-de-integracoes'
 import { AgendaDoMedx } from './agenda-do-medx'
 import { ErroDoMedx } from './erros'
+import { escolherNoMedxParaTeste } from '../__tests__/escolha-de-teste'
 import { LeitorDoMedx } from './leitor-do-medx'
+import { RitmoDaContaDoMedx } from './ritmo-da-conta'
 import type { Pedido, Transporte } from './transporte'
 
 /**
@@ -90,7 +92,7 @@ const transporte: Transporte = async (p) => {
     if (medx.falharPorId) throw new ErroDoMedx('indisponivel')
     const a = medx.agenda.get(Number(porId[1]))
     if (a === undefined) throw new ErroDoMedx('nao_encontrado')
-    return JSON.stringify({ id: Number(porId[1]), inicio: a.inicio, status: { id: a.status ?? 1 }, descricao: 'x' })
+    return JSON.stringify({ id: Number(porId[1]), inicio: a.inicio, status: { id: a.status ?? 1 }, setor: { id: 3, nome: 'Sala Secreta' }, descricao: 'x' })
   }
   const contato = /^\/contatos\/(-?\d+)$/.exec(p.caminho)
   if (contato) {
@@ -103,7 +105,13 @@ const transporte: Transporte = async (p) => {
 
 const abertura = AberturaDeIntegracoes.doAmbiente()
 const novaSinc = () =>
-  new SincronizacaoDaAgenda(banco, relogio, async () => '', new AgendaDoMedx(banco, abertura, new LeitorDoMedx(transporte)))
+  new SincronizacaoDaAgenda(
+    banco,
+    relogio,
+    async () => '',
+    // Sem escalonamento: o ritmo por conta tem teste próprio (ritmo-da-conta.test.ts).
+    new AgendaDoMedx(banco, abertura, new LeitorDoMedx(transporte), ImpressoesDeIntegracoes.doAmbiente(), new RitmoDaContaDoMedx({ espacoMs: 0, porMinuto: 1000, porHora: 1000 })),
+  )
 let sinc: SincronizacaoDaAgenda
 const rodar = () => sinc.sincronizarClinica(clinica, FUSO)
 
@@ -170,12 +178,16 @@ beforeEach(async () => {
   await c.migrate.query(
     `INSERT INTO integracoes_da_clinica
        (clinica_id, provedor, segredo_cifrado, segredo_versao, final_da_chave, impressao_da_chave,
-        termo_assinado_em, termo_assinado_por, termo_versao, verificacao, verificada_em, conta_externa_id,
-        escopos, unidades_externas, agenda_ligada, status_de_cancelado)
+        termo_assinado_em, termo_assinado_por, termo_versao, verificacao, verificada_em, usuario_externo_id,
+        escopos, unidades_externas, status_de_cancelado)
      VALUES ($1, 'medx', $2, $3, 'cdef', $4, '2026-10-01', 'Dra. X', 'v1', 'ok', now(), $5,
-             '{agenda:read,contatos:details:read,financas:read}', 1, true, '{6}')`,
+             '{agenda:read,contatos:details:read,financas:read}', 1, '{6}')`,
     [c.clinica, s.cifrado, s.versao, selo.impressao('medx', CHAVE), `conta-${c.clinica}`],
   )
+  // A conta, o setor e a autorização do titular (o que o T2 e o T3 gravam): sem elas, a CHECK não liga.
+  await escolherNoMedxParaTeste(c.migrate, c.clinica, { agenda: true })
+  // O setor que o MedX falso devolve em todo agendamento (R5: a leitura confere cada um).
+  await c.migrate.query('UPDATE integracoes_da_clinica SET setor_id = 3 WHERE clinica_id = $1', [c.clinica])
   await c.migrate.query(
     `INSERT INTO agendas_externas (clinica_id, provedor, url_secreta, responsavel_id) VALUES ($1, 'medx', NULL, $2)`,
     [c.clinica, c.pessoas['juliana']],

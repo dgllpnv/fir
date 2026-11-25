@@ -185,8 +185,9 @@ export class PainelService {
       arredondamentoDoMedx: residuoDeArredondamento(medx.faturamento.centavos, medx.exatoEmDezmilesimos).toString(),
       diasComDiferenca,
       recorte: { ateODia: conferidos.at(-1) ?? null, diasSemCaixa: semCaixa.length },
-      leituraIncompleta: !lido.coberturaCompleta,
+      leituraIncompleta: !lido.coberturaCompleta || lido.releituraPendente,
       lidoEm: lido.lidoEm === null ? null : lido.lidoEm.toISOString(),
+      unidadeDoMedx: { nome: lido.unidade.nome, desde: lido.unidade.desde.toISOString() },
     }
   }
 

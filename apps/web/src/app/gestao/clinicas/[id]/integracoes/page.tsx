@@ -2,13 +2,16 @@
 
 import type {
   AgendaDoMedxNoPainel,
+  AlertasDoMedx,
+  CatalogoDoMedxNoPainel,
   ClinicaNaLista,
+  EscolhasAnterioresDoMedx,
   IntegracaoNoPainel,
   ResumoDaSincronizacao,
 } from '@fir/contracts'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Carregando, Toast } from '@/components/estados'
 import { chamar, ErroDaApi } from '@/lib/api'
 import { useDados } from '@/lib/dados'
@@ -16,13 +19,18 @@ import { quandoNaClinica } from '../../../atividades/rotulos'
 import { usePainel } from '../../../contexto'
 import { ErroDoPainel } from '../../../pecas'
 import { Dossie, NavDaClinica } from '../dossie'
+import { AlertasDoMedxNoTopo, EscolhasAnteriores } from './alertas-e-anteriores'
+import { avisoDeRevogacao, oQueFaltaParaLigar, podeTrocarChaveDaConta } from './escolha'
+import { AutorizacaoDoTitular, EscolhaDoMedx } from './escolha-do-medx'
 
 /**
  * **As integrações de UMA clínica** — hoje, o MedX (spec `integracao-medx.md`,
  * seções A e D.2; ticket T6).
  *
  * A tela segue a ordem em que a clínica é ligada, de cima para baixo, porque é
- * a ordem que o servidor exige: termo, chave, teste verde, e só então ligar.
+ * a ordem que o servidor exige: termo, chave, teste verde, qual clínica do
+ * MedX é esta e o setor da agenda, a autorização do titular da conta, e só
+ * então ligar (spec `medx-o-que-e-desta-clinica`, "O fluxo"; T6).
  * Cada passo diz o que falta para o próximo; nenhum botão fica desabilitado
  * sem dizer por quê.
  *
@@ -43,6 +51,39 @@ export default function IntegracoesDaClinica() {
   const clinica = typeof clinicaAberta === 'object' ? clinicaAberta : null
   const d = integracao.dados
   const estado = d?.estado
+  // A lista do último teste verde (R9). Só existe com o teste verde; volta a
+  // ser lida quando um teste termina ou uma escolha é gravada (ela sai, R9).
+  const catalogo = useDados<CatalogoDoMedxNoPainel>(estado === 'ok' ? `${base}/catalogo` : null)
+  // A marca do que muda a lista: o fim de um teste e a escolha gravada. A
+  // primeira leitura é a do próprio `useDados`; daqui só as seguintes.
+  const marca = d === null ? null : `${d.verificadaEm ?? ''}|${d.escolha?.escolhaId ?? ''}`
+  const ultimaMarca = useRef<string | null>(null)
+  const recarregarCatalogo = catalogo.recarregar
+  useEffect(() => {
+    if (marca === null) return
+    if (ultimaMarca.current !== null && ultimaMarca.current !== marca && estado === 'ok') recarregarCatalogo()
+    ultimaMarca.current = marca
+  }, [marca, estado, recarregarCatalogo])
+
+  // Os alertas (R10.1) e as escolhas anteriores (LG-7), só quando há MedX.
+  // Voltam a ser lidos quando algo que os cria muda: um teste, a chave, a
+  // escolha (a troca cria um alerta e uma escolha anterior).
+  const comMedx = d !== null && d.provedor === 'medx'
+  const alertas = useDados<AlertasDoMedx>(comMedx ? `${base}/alertas` : null)
+  const anteriores = useDados<EscolhasAnterioresDoMedx>(comMedx ? `${base}/escolhas-anteriores` : null)
+  const marcaDosAlertas =
+    d === null ? null : `${d.estado}|${d.verificadaEm ?? ''}|${d.finalDaChave ?? ''}|${d.escolha?.escolhaId ?? ''}`
+  const ultimaMarcaDosAlertas = useRef<string | null>(null)
+  const recarregarAlertas = alertas.recarregar
+  const recarregarAnteriores = anteriores.recarregar
+  useEffect(() => {
+    if (marcaDosAlertas === null) return
+    if (ultimaMarcaDosAlertas.current !== null && ultimaMarcaDosAlertas.current !== marcaDosAlertas && comMedx) {
+      recarregarAlertas()
+      recarregarAnteriores()
+    }
+    ultimaMarcaDosAlertas.current = marcaDosAlertas
+  }, [marcaDosAlertas, comMedx, recarregarAlertas, recarregarAnteriores])
 
   // Enquanto o worker não responde, pergunta de novo. Para sozinho em 2 min:
   // um worker parado não pode virar uma tela que consulta para sempre.
@@ -105,11 +146,31 @@ export default function IntegracoesDaClinica() {
             querMedx={querMedx}
             aoEscolher={setQuerMedx}
           />
+          {d.provedor === 'medx' ? (
+            <AlertasDoMedxNoTopo clinica={clinica} base={base} alertas={alertas} avisar={setRecado} />
+          ) : null}
           {d.provedor === 'medx' || querMedx ? (
             <>
               <Termo clinica={clinica} d={d} enviar={enviar} />
               <Chave clinica={clinica} d={d} enviar={enviar} />
-              <Conexao clinica={clinica} d={d} enviar={enviar} />
+              <Conexao clinica={clinica} d={d} enviar={enviar} catalogo={catalogo.dados} />
+              <EscolhaDoMedx
+                clinica={clinica}
+                d={d}
+                base={base}
+                catalogo={catalogo}
+                aoMudar={(r) => integracao.trocar(() => r)}
+                avisar={setRecado}
+                aoMarcarErrada={anteriores.recarregar}
+              />
+              <EscolhasAnteriores clinica={clinica} base={base} anteriores={anteriores} avisar={setRecado} />
+              <AutorizacaoDoTitular
+                clinica={clinica}
+                d={d}
+                base={base}
+                aoMudar={(r) => integracao.trocar(() => r)}
+                avisar={setRecado}
+              />
               <Ligacoes clinica={clinica} d={d} enviar={enviar} />
               <StatusDeCancelado clinica={clinica} d={d} enviar={enviar} />
               <EstadoDaAgenda clinica={clinica} agenda={d.agenda} />
@@ -262,22 +323,42 @@ function Termo({ clinica, d, enviar }: Passo) {
   )
 }
 
-/** Passo 2 — a chave. Entra por campo de senha, sai só como os 4 últimos caracteres (S-9). */
+/**
+ * Passo 2 — a chave. Entra por campo de senha, sai só como os 4 últimos caracteres (S-9).
+ *
+ * Duas formas de trocar, e elas não se confundem (R1, SG-10):
+ *  - **"Trocar a chave da conta"** mantém a conta, a escolha e a autorização;
+ *    as outras clínicas da conta pausam até o teste verde desta, que leva a
+ *    chave nova para elas;
+ *  - **"Colar a chave de outra conta"** esquece a conta e a escolha desta
+ *    clínica.
+ */
 function Chave({ clinica, d, enviar }: Passo) {
   const [chave, setChave] = useState('')
-  const [trocando, setTrocando] = useState(d.finalDaChave === null)
+  const [trocando, setTrocando] = useState<'nova' | 'da-conta' | null>(d.finalDaChave === null ? 'nova' : null)
   const [removendo, setRemovendo] = useState(false)
   const [erro, setErro] = useState('')
   const [enviando, setEnviando] = useState(false)
+  // O servidor diz se há conta (R1): o último teste verde a conheceu.
+  const temConta = podeTrocarChaveDaConta(d)
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault()
     setErro('')
     setEnviando(true)
     try {
-      await enviar('/chave', 'PUT', { chave: chave.trim() }, `Chave guardada em ${clinica.codigo}. Agora teste a conexão.`)
+      if (trocando === 'da-conta') {
+        await enviar(
+          '/chave-da-conta',
+          'PUT',
+          { chave: chave.trim() },
+          `Chave da conta trocada em ${clinica.codigo}. Agora teste a conexão e religue o que estava ligado.`,
+        )
+      } else {
+        await enviar('/chave', 'PUT', { chave: chave.trim() }, `Chave guardada em ${clinica.codigo}. Agora teste a conexão.`)
+      }
       setChave('')
-      setTrocando(false)
+      setTrocando(null)
     } catch (x) {
       setErro(mensagem(x))
     } finally {
@@ -289,9 +370,9 @@ function Chave({ clinica, d, enviar }: Passo) {
     setErro('')
     setEnviando(true)
     try {
-      await enviar('/chave', 'DELETE', undefined, `Chave removida de ${clinica.codigo}. Revogue também o token no MedX.`)
+      await enviar('/chave', 'DELETE', undefined, `Chave removida de ${clinica.codigo}.`)
       setRemovendo(false)
-      setTrocando(true)
+      setTrocando('nova')
     } catch (x) {
       setErro(mensagem(x))
     } finally {
@@ -314,10 +395,10 @@ function Chave({ clinica, d, enviar }: Passo) {
         </p>
       )}
 
-      {trocando ? (
+      {trocando !== null ? (
         <form className="superadmin-form-largo" onSubmit={salvar}>
           <label className="campo">
-            {d.finalDaChave === null ? 'Chave de integração' : 'Chave nova'}
+            {d.finalDaChave === null ? 'Chave de integração' : trocando === 'da-conta' ? 'Chave nova da conta' : 'Chave nova'}
             <input
               type="password"
               autoComplete="off"
@@ -326,8 +407,16 @@ function Chave({ clinica, d, enviar }: Passo) {
               onChange={(e) => setChave(e.target.value)}
               required
             />
-            {d.finalDaChave === null ? null : (
-              <small>Trocar a chave desliga a agenda e o faturamento até o próximo teste verde.</small>
+            {d.finalDaChave === null ? null : trocando === 'da-conta' ? (
+              <small>
+                A escolha e a autorização ficam. Esta clínica desliga a agenda e o faturamento até o
+                próximo teste verde; as outras clínicas da conta pausam e recebem a chave nova depois dele.
+              </small>
+            ) : (
+              <small>
+                Para a chave de outra conta do MedX: esquece a escolha desta clínica e desliga a agenda e o
+                faturamento até o próximo teste verde.
+              </small>
             )}
           </label>
           <p role="alert" aria-live="polite" className="erro-do-painel">
@@ -335,10 +424,14 @@ function Chave({ clinica, d, enviar }: Passo) {
           </p>
           <div className="botoes">
             <button type="submit" className="btn" disabled={enviando}>
-              {enviando ? 'Guardando…' : `Guardar a chave de ${clinica.codigo}`}
+              {enviando
+                ? 'Guardando…'
+                : trocando === 'da-conta'
+                  ? `Trocar a chave da conta em ${clinica.codigo}`
+                  : `Guardar a chave de ${clinica.codigo}`}
             </button>
             {d.finalDaChave === null ? null : (
-              <button type="button" className="btn ghost" onClick={() => setTrocando(false)}>
+              <button type="button" className="btn ghost" onClick={() => setTrocando(null)}>
                 Cancelar
               </button>
             )}
@@ -347,9 +440,9 @@ function Chave({ clinica, d, enviar }: Passo) {
       ) : removendo ? (
         <div className="superadmin-aviso" role="group" aria-label="Remover a chave">
           <b>Remover a chave de {clinica.codigo}?</b>
+          <p className="nota">A FIR para de ler o MedX desta clínica na hora.</p>
           <p className="nota">
-            A FIR para de ler o MedX desta clínica na hora. <b>Revogue também o token no MedX</b>:
-            esquecer aqui não revoga lá.
+            <b>{avisoDeRevogacao(d.clinicasDaConta)}</b>
           </p>
           <p role="alert" aria-live="polite" className="erro-do-painel">
             {erro}
@@ -365,8 +458,13 @@ function Chave({ clinica, d, enviar }: Passo) {
         </div>
       ) : (
         <div className="botoes">
-          <button type="button" className="link" onClick={() => setTrocando(true)}>
-            Trocar a chave
+          {temConta ? (
+            <button type="button" className="link" onClick={() => setTrocando('da-conta')}>
+              Trocar a chave da conta
+            </button>
+          ) : null}
+          <button type="button" className="link" onClick={() => setTrocando('nova')}>
+            {temConta ? 'Colar a chave de outra conta' : 'Trocar a chave'}
           </button>
           <button type="button" className="link" onClick={() => setRemovendo(true)}>
             Remover
@@ -385,11 +483,16 @@ const ROTULO_DO_ESTADO: Record<IntegracaoNoPainel['estado'], { texto: string; cl
   recusada: { texto: 'recusada', classe: 'pill mau' },
 }
 
-/** Passo 3 — o teste roda no worker; aqui só o pedido e o resultado (A.3–A.5). */
-function Conexao({ clinica, d, enviar }: Passo) {
+/**
+ * Passo 3 — o teste roda no worker; aqui só o pedido e o resultado (A.3–A.5,
+ * R1, R2). As contagens vêm da lista do teste (R9) enquanto ela vale; depois,
+ * a de unidades que o servidor guarda.
+ */
+function Conexao({ clinica, d, enviar, catalogo }: Passo & { catalogo: CatalogoDoMedxNoPainel | null }) {
   const [erro, setErro] = useState('')
   const [enviando, setEnviando] = useState(false)
   const rotulo = ROTULO_DO_ESTADO[d.estado]
+  const lista = catalogo !== null && catalogo.testadoEm !== null ? catalogo : null
 
   async function testar() {
     setErro('')
@@ -414,16 +517,25 @@ function Conexao({ clinica, d, enviar }: Passo) {
           {d.ultimoErro}
         </p>
       )}
+      {d.contaNoGrupo === null ? null : (
+        <p className="superadmin-aviso" role="note">
+          {d.contaNoGrupo} Para ligar aqui, registre a autorização do titular no passo 6.
+        </p>
+      )}
       {d.verificadaEm === null ? null : (
         <dl className="superadmin-dados">
           <dt>Testada em</dt>
           <dd className="num">{quandoNaClinica(d.verificadaEm, clinica.fuso)}</dd>
           <dt>Usuário no MedX</dt>
           <dd>{d.usuarioExterno ?? '—'}</dd>
-          <dt>Conta</dt>
-          <dd className="num">{d.contaExterna ?? '—'}</dd>
-          <dt>Unidades</dt>
-          <dd className="num">{d.unidades}</dd>
+          <dt>Clínicas nesta chave</dt>
+          <dd className="num">{lista === null ? d.unidades : lista.unidades.length}</dd>
+          {lista === null ? null : (
+            <>
+              <dt>Setores da agenda</dt>
+              <dd className="num">{lista.setores.length}</dd>
+            </>
+          )}
           <dt>Permissões</dt>
           <dd>
             {d.escopos.length === 0 ? (
@@ -441,8 +553,8 @@ function Conexao({ clinica, d, enviar }: Passo) {
         </dl>
       )}
       <p className="nota">
-        O teste lê só o usuário, as permissões e as unidades. Nunca agenda nem paciente. Várias
-        unidades da mesma empresa (filiais) contam como esta clínica.
+        O teste lê só o usuário, as permissões, as clínicas e os setores do MedX. Nunca agenda nem
+        paciente. Das clínicas que a chave alcança, só a escolhida no passo 4 conta como esta clínica.
       </p>
       <p role="alert" aria-live="polite" className="erro-do-painel">
         {erro}
@@ -460,7 +572,12 @@ function Conexao({ clinica, d, enviar }: Passo) {
   )
 }
 
-/** Passo 4 — o que liga, separadamente (A.6). O servidor recusa o que não pode, e diz por quê. */
+/**
+ * Passo 7 — o que liga, separadamente (A.6). Agenda exige o setor e a
+ * autorização do titular da conta atual; faturamento, a clínica do MedX e a
+ * mesma autorização (R7). O servidor recusa o que não pode, e diz por quê;
+ * desligar é sempre permitido.
+ */
 function Ligacoes({ clinica, d, enviar }: Passo) {
   const [agenda, setAgenda] = useState(d.ligadoAgenda)
   const [faturamento, setFaturamento] = useState(d.ligadoFaturamento)
@@ -475,12 +592,10 @@ function Ligacoes({ clinica, d, enviar }: Passo) {
     setMetaMedidaPor(d.metaMedidaPor)
   }, [d.ligadoAgenda, d.ligadoFaturamento, d.metaMedidaPor])
 
-  const falta =
-    d.termo === null
-      ? 'Registre o termo no passo 1 antes de ligar.'
-      : d.estado !== 'ok'
-        ? 'Ligar exige o teste de conexão verde no passo 3.'
-        : null
+  const faltaAgenda = oQueFaltaParaLigar(d, 'agenda')
+  const faltaFaturamento = oQueFaltaParaLigar(d, 'faturamento')
+  // O botão some só quando nada pode ligar nem há o que desligar.
+  const nadaAMudar = faltaAgenda !== null && faltaFaturamento !== null && !d.ligadoAgenda && !d.ligadoFaturamento
   // Sem faturamento, a meta só pode ser medida pela FIR (o servidor recusa o resto).
   const medida = faturamento ? metaMedidaPor : 'fir'
   const mudou = agenda !== d.ligadoAgenda || faturamento !== d.ligadoFaturamento || medida !== d.metaMedidaPor
@@ -508,25 +623,42 @@ function Ligacoes({ clinica, d, enviar }: Passo) {
 
   return (
     <form className="superadmin-secao" onSubmit={salvar}>
-      <h3>4. O que liga</h3>
-      <fieldset className="superadmin-campo-radios" disabled={falta !== null}>
+      <h3>7. O que liga</h3>
+      <fieldset className="superadmin-campo-radios">
         <legend className="sr-apenas">O que a FIR lê do MedX</legend>
         <label>
-          <input type="checkbox" checked={agenda} onChange={(e) => setAgenda(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={agenda}
+            disabled={faltaAgenda !== null && !agenda}
+            onChange={(e) => setAgenda(e.target.checked)}
+          />
           <span>
             Agenda → cartões da jornada
-            <small>A cada 15 minutos. A clínica vê a agenda como “ligada ao MedX” e não usa o link iCal.</small>
+            <small>
+              {faltaAgenda ??
+                `Lê só o setor ${d.escolha?.setor?.nome ?? ''}, a cada 15 minutos. A clínica vê a agenda como “ligada ao MedX” e não usa o link iCal.`}
+            </small>
           </span>
         </label>
         <label>
-          <input type="checkbox" checked={faturamento} onChange={(e) => setFaturamento(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={faturamento}
+            disabled={faltaFaturamento !== null && !faturamento}
+            onChange={(e) => setFaturamento(e.target.checked)}
+          />
           <span>
             Faturamento → Indicadores
-            <small>Só leitura, separado do caixa da FIR. Exige a permissão de finanças no MedX.</small>
+            <small>
+              {faltaFaturamento ??
+                `Soma só os pagamentos de ${d.escolha?.unidade?.nome ?? ''}. Exige a permissão de finanças no MedX.`}
+            </small>
           </span>
         </label>
       </fieldset>
-      <fieldset className="superadmin-campo-radios" disabled={falta !== null || !faturamento}>
+      <p className="nota">O faturamento do MedX aparece só nos Indicadores. Ele nunca vira recebimento no caixa da FIR.</p>
+      <fieldset className="superadmin-campo-radios" disabled={!faturamento}>
         <legend>A meta do mês é medida por</legend>
         <label>
           <input type="radio" name="meta-medida-por" checked={medida === 'fir'} onChange={() => setMetaMedidaPor('fir')} />
@@ -543,11 +675,10 @@ function Ligacoes({ clinica, d, enviar }: Passo) {
           </span>
         </label>
       </fieldset>
-      {falta === null ? null : <p className="nota">{falta}</p>}
       <p role="alert" aria-live="polite" className="erro-do-painel">
         {erro}
       </p>
-      {falta === null ? (
+      {!nadaAMudar ? (
         <div className="botoes">
           <button type="submit" className="btn" disabled={enviando || !mudou}>
             {enviando ? 'Salvando…' : `Salvar em ${clinica.codigo}`}
@@ -588,7 +719,7 @@ function StatusDeCancelado({ clinica, d, enviar }: Passo) {
 
   return (
     <form className="superadmin-secao" onSubmit={salvar}>
-      <h3>5. O que conta como cancelado</h3>
+      <h3>8. O que conta como cancelado</h3>
       <p className="nota">
         A consulta com um destes status vira “Desmarcou” na jornada e aparece em Recontatar. Sem
         nenhum marcado, só a consulta que some do MedX desmarca.

@@ -17,7 +17,8 @@ import { consultaEmTexto, useDados } from '@/lib/dados'
 import { diaCurto, diaEmTexto } from '@/lib/formato'
 import { linhasDoParcial, textoDeRetomar } from '@/lib/jornada-parciais'
 import { resumoDasPartes } from '@/lib/partes-do-pagamento'
-import { Carregando, Erro } from './estados'
+import { Carregando, Erro, Toast } from './estados'
+import { RevisaoDaAgenda } from './jornada/revisao-da-agenda'
 
 /**
  * Comercial › Jornada do paciente.
@@ -46,6 +47,7 @@ export function TelaJornada({ podePacientes }: { readonly podePacientes: boolean
   const [periodo, setPeriodo] = useState<PeriodoDoFunil>('30dias')
   const caminho = `v1/jornada${consultaEmTexto({ periodo })}`
   const { dados, carregando, erro, recarregar } = useDados<RespostaDaJornada>(caminho)
+  const [recado, setRecado] = useState<string | null>(null)
 
   return (
     <section>
@@ -59,6 +61,9 @@ export function TelaJornada({ podePacientes }: { readonly podePacientes: boolean
         Cada agendamento é uma tarefa que anda pelas etapas: agendado, confirmado, realizado,
         orçamento e fechamento. Os números contam os movimentos do período.
       </p>
+
+      {/* A agenda do MedX que pede decisão (T6d). A página já exige `jornada`. */}
+      <RevisaoDaAgenda avisar={setRecado} aoDecidir={recarregar} />
 
       <label className="campo" style={{ maxWidth: 260, marginBottom: 16 }}>
         Período
@@ -93,6 +98,7 @@ export function TelaJornada({ podePacientes }: { readonly podePacientes: boolean
           <RecebimentosDiretosDoPeriodo periodo={periodo} podePacientes={podePacientes} />
         </>
       )}
+      <Toast recado={recado} aoFechar={() => setRecado(null)} />
     </section>
   )
 }

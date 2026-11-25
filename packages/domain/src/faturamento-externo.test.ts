@@ -1,7 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { Dinheiro } from './dinheiro'
-import { residuoDeArredondamento, totaisPorDia } from './faturamento-externo'
+import { daUnidade, porUnidade, residuoDeArredondamento, totaisPorDia } from './faturamento-externo'
 import { ehErro, exigir } from './resultado'
 
 /**
@@ -154,6 +154,131 @@ describe('totaisPorDia — a substituição por janela', () => {
   it('pagamento de dia fora da janela não entra (dia de borda não coberto)', () => {
     const t = totaisPorDia([{ dia: '2026-10-31', centavos: 500n, exatoEmDezmilesimos: 50000n }], ['2026-11-01'])
     expect(t).toEqual([{ dia: '2026-11-01', centavos: 0n, exatoEmDezmilesimos: 0n, quantidade: 0 }])
+  })
+})
+
+/**
+ * A UNIDADE DO LANÇAMENTO (spec `medx-o-que-e-desta-clinica` R6; parecer de
+ * números NG-2, NG-6, testes 1 e 2). Uma conta do MedX com unidades
+ * `u1..u5` (ids com sinal: `-3` é unidade válida) e lançamentos sem unidade.
+ */
+const UNIDADES: readonly string[] = ['1', '2', '-3', '40', '5']
+const lancamento = fc
+  .record({
+    id: fc.integer({ min: 1, max: 1_000_000 }),
+    dia,
+    // `.xx5` e valores comuns: o arredondamento por pagamento é o que fecha a partição.
+    d: fc.oneof(decimal.map((x) => x.d), meio),
+    unidade: fc.oneof(fc.constantFrom(...UNIDADES), fc.constant(null)),
+  })
+  .map(({ id, dia, d, unidade }) => {
+    const r = ler(textoDe(d, 4))
+    return { id, dia, unidade, centavos: r.centavos, exatoEmDezmilesimos: r.exatoEmDezmilesimos }
+  })
+type Lanc = { id: number; dia: string; unidade: string | null; centavos: bigint; exatoEmDezmilesimos: bigint }
+/** Ids únicos: o mesmo lançamento não vem com duas unidades. */
+const conta = fc.uniqueArray(lancamento, { selector: (l) => l.id, maxLength: 60 })
+
+/** O total como a FIR grava: por dia, arredondado por pagamento (A9). */
+const totalDe = (ls: readonly Lanc[]) => totaisPorDia(ls, TODOS).reduce((s, x) => s + x.centavos, 0n)
+/** O que o MedX devolve com `UnidadeId = u`, se o filtro funciona: só os dela. */
+const filtradoPeloMedx = (ls: readonly Lanc[], u: string) => ls.filter((l) => l.unidade === u)
+/** O que a clínica que escolheu `u` grava: a leitura filtrada, conferida. */
+const daClinica = (ls: readonly Lanc[], u: string) => exigir(daUnidade(filtradoPeloMedx(ls, u), u))
+
+describe('daUnidade — a conferência do filtro por unidade (R6, NG-2)', () => {
+  it('todos da unidade pedida: passa inteiro, na mesma ordem', () => {
+    const ls = [{ unidade: '-3', v: 1 }, { unidade: '-3', v: 2 }]
+    expect(daUnidade(ls, '-3')).toEqual({ tipo: 'ok', valor: ls })
+  })
+
+  it('um só sem unidade, ou de outra (inclusive negativa), recusa a leitura inteira, com a contagem', () => {
+    for (const intruso of [null, '2', '-1', '-3']) {
+      const r = daUnidade([{ unidade: '3' }, { unidade: intruso }, { unidade: '3' }], '3')
+      expect(r, String(intruso)).toMatchObject({ tipo: 'erro', erro: { codigo: 'fora_da_unidade', fora: 1 } })
+    }
+  })
+
+  it('MedX que ignora o UnidadeId (devolve a conta inteira): recusado sempre que há outra unidade ou sem unidade', () => {
+    fc.assert(
+      fc.property(conta, fc.constantFrom(...UNIDADES), (ls, u) => {
+        const r = daUnidade(ls, u)
+        const outros = ls.filter((l) => l.unidade !== u).length
+        expect(ehErro(r)).toBe(outros > 0)
+        if (ehErro(r)) expect(r.erro.fora).toBe(outros)
+      }),
+    )
+  })
+})
+
+describe('porUnidade — a partição da conta (C.0, NG-6)', () => {
+  it('cada lançamento cai em exatamente um grupo', () => {
+    fc.assert(
+      fc.property(conta, (ls) => {
+        const p = porUnidade(ls)
+        const grupos = [...p.porUnidade.values(), p.semUnidade]
+        expect(grupos.reduce((n, g) => n + g.length, 0)).toBe(ls.length)
+        for (const [u, g] of p.porUnidade) expect(g.every((l) => l.unidade === u)).toBe(true)
+        expect(p.semUnidade.every((l) => l.unidade === null)).toBe(true)
+      }),
+    )
+  })
+})
+
+describe('a partição em centavos (parecer de números, teste 1)', () => {
+  it('o caso medido: 33.3350 (u1) + 66.6650 (u2) = 3334 + 6667 = 11001 − 1000 (10.00 sem unidade)', () => {
+    const ls: Lanc[] = [
+      { id: 1, dia: '2026-11-10', unidade: '1', ...ler('33.3350') },
+      { id: 2, dia: '2026-11-10', unidade: '2', ...ler('66.6650') },
+      { id: 3, dia: '2026-11-10', unidade: null, ...ler('10.00') },
+    ].map(({ arredondado: _, ...l }) => l)
+    const a = totalDe(daClinica(ls, '1'))
+    const b = totalDe(daClinica(ls, '2'))
+    expect([a, b]).toEqual([3334n, 6667n])
+    expect(a + b).toBe(totalDe(ls) - totalDe(porUnidade(ls).semUnidade))
+    expect(a + b).toBe(10001n)
+    // O exato dos dois lados é R$ 100,00: o centavo é o arredondamento por
+    // pagamento, nunca uma diferença a "corrigir" (NG-6).
+    const exato = [...daClinica(ls, '1'), ...daClinica(ls, '2')].reduce((s, l) => s + l.exatoEmDezmilesimos, 0n)
+    expect(exato).toBe(1_000_000n)
+  })
+
+  it('Σ escolhidas = conta − sem unidade − não escolhidas, para todo subconjunto escolhido, no período e por dia', () => {
+    fc.assert(
+      fc.property(conta, fc.subarray([...UNIDADES]), (ls, escolhidas) => {
+        const { porUnidade: grupos, semUnidade } = porUnidade(ls)
+        const naoEscolhidas = UNIDADES.filter((u) => !escolhidas.includes(u))
+        const soma = (us: readonly string[]) => us.reduce((s, u) => s + totalDe(daClinica(ls, u)), 0n)
+        expect(soma(escolhidas)).toBe(totalDe(ls) - totalDe(semUnidade) - soma(naoEscolhidas))
+        // A mesma conta, dia a dia: a partição fecha em cada linha gravada.
+        for (const d of TODOS) {
+          const doDia = (x: readonly Lanc[]) => x.filter((l) => l.dia === d)
+          const somaDoDia = (us: readonly string[]) => us.reduce((s, u) => s + totalDe(doDia(daClinica(ls, u))), 0n)
+          expect(somaDoDia(escolhidas)).toBe(totalDe(doDia(ls)) - totalDe(doDia(semUnidade)) - somaDoDia(naoEscolhidas))
+        }
+        // E a leitura filtrada de cada unidade é exatamente o grupo dela (C.0 passo 2).
+        for (const u of UNIDADES) expect(daClinica(ls, u)).toEqual(grupos.get(u) ?? [])
+      }),
+    )
+  })
+
+  it('exclusividade: com uma unidade por clínica, nenhum pagamento é contado por mais de uma clínica', () => {
+    fc.assert(
+      fc.property(conta, fc.shuffledSubarray([...UNIDADES], { minLength: 1 }), (ls, unidadeDeCadaClinica) => {
+        // `unidadeDeCadaClinica[k]` é a escolha da clínica k: sem repetição,
+        // como os índices UNIQUE da escolha ativa garantem no banco (R4).
+        const contadoPor = new Map<number, number>()
+        for (const u of unidadeDeCadaClinica) {
+          for (const l of daClinica(ls, u)) contadoPor.set(l.id, (contadoPor.get(l.id) ?? 0) + 1)
+        }
+        for (const n of contadoPor.values()) expect(n).toBe(1)
+        // Quem não é de nenhuma escolhida (sem unidade incluído) não entra em clínica nenhuma.
+        for (const l of ls) {
+          const deAlguma = l.unidade !== null && unidadeDeCadaClinica.includes(l.unidade)
+          expect(contadoPor.has(l.id)).toBe(deAlguma)
+        }
+      }),
+    )
   })
 })
 

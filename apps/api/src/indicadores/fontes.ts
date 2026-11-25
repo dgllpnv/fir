@@ -131,6 +131,9 @@ export class FontesDosKpis {
           diasAguardando: f.diasAguardandoSemHoje,
           corte: f.corte,
           aguardando: { valor: f.aguardando, diasAnteriores: f.diasAnterioresAguardando },
+          // Medida pelo MedX sem o número: a leitura não cobre o período (dia
+          // não lido, ou a releitura de uma troca de unidade), nunca "0%" (NG-8).
+          ...(kpi.medidaPor === 'medx' && f.medido === null ? { motivo: MOTIVO_LEITURA_INCOMPLETA_DO_MEDX } : {}),
         }
       }
       case 'ticket_medio':
@@ -319,6 +322,7 @@ export class FontesDosKpis {
 export const MOTIVO_SO_MES_CIVIL = 'so_mes_civil_inteiro'
 export const MOTIVO_UM_MES_POR_VEZ = 'um_mes_por_vez'
 export const MOTIVO_ANTES_DO_PRIMEIRO_CAIXA = 'antes_do_primeiro_caixa'
+export const MOTIVO_LEITURA_INCOMPLETA_DO_MEDX = 'leitura_incompleta_do_medx'
 
 /** `[de, ate]` é uma sequência de meses civis inteiros (o corrente pode ir só até hoje)? */
 export function mesesCivisInteiros(de: string, ate: string, hoje: string): string[] | null {

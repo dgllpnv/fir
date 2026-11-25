@@ -218,6 +218,7 @@ export default function PlanoDoCliente({ clienteId, nome }: { clienteId: string;
         <FormularioDeMeta
           clienteId={clienteId}
           meta={editandoMeta === 'nova' ? null : editandoMeta}
+          outrasMetas={metas.metas}
           indicadores={metas.indicadores}
           fontes={metas.fontes}
           hoje={metas.hoje}

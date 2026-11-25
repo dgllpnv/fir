@@ -27,6 +27,7 @@ import { declararMotivo, motivoDaAcao } from '../comum/motivo-de-suporte'
 import { RELOGIO } from '../comum/relogio'
 import { unidadeValida } from '../comum/unidade'
 import { DINHEIRO_QUE_ENTROU } from '../financeiro/dinheiro-que-entrou'
+import { SupressaoDeAgendaExterna } from '../integracoes/supressao-de-agenda-externa'
 import { saldoDe, saldosDe } from '../financeiro/saldo.repositorio'
 import {
   type LeitorDaRequisicao,
@@ -341,6 +342,8 @@ const NOME_REPETIDO_NA_REATIVACAO =
 
 @Injectable()
 export class PacientesService {
+  private readonly supressao = SupressaoDeAgendaExterna.doAmbiente()
+
   constructor(
     @Inject(BancoService) private readonly banco: BancoService,
     @Inject(RELOGIO) private readonly relogio: Relogio,
@@ -544,14 +547,21 @@ export class PacientesService {
       motivoDeSuporte ?? (detalhe === null ? dados.razao : `${dados.razao}: ${detalhe}`)
     return this.banco.naClinica(clinicaId, ator, async (c) => {
       await declararMotivo(c, motivoNaTrilha)
-      const r = await c.query(
+      const r = await c.query<{ nome: string; telefone: string | null }>(
         `UPDATE pacientes
             SET ativo = false, desativado_em = now(),
                 motivo_desativacao = $2, detalhe_desativacao = $3
-          WHERE id = $1 AND ativo`,
+          WHERE id = $1 AND ativo
+          RETURNING nome, telefone`,
         [id, dados.razao, detalhe],
       )
-      if (r.rowCount === 0) throw new NotFoundException('Paciente não encontrado.')
+      const desativado = r.rows[0]
+      if (desativado === undefined) throw new NotFoundException('Paciente não encontrado.')
+      // A pedido do titular: nenhuma agenda externa o recadastra, nem pelo
+      // telefone nem pelo nome (spec medx-o-que-e-desta-clinica R8).
+      if (dados.razao === 'pediu-para-sair') {
+        await this.supressao.gravar(c, clinicaId, id, desativado.nome, desativado.telefone)
+      }
       const t = await c.query<{ n: string }>(
         'SELECT count(*)::text AS n FROM tarefas WHERE paciente_id = $1 AND excluida_em IS NULL',
         [id],
@@ -615,6 +625,8 @@ export class PacientesService {
         if (ehNomeRepetido(e)) throw new ConflictException(NOME_REPETIDO_NA_REATIVACAO)
         throw e
       }
+      // O titular pediu para voltar: a supressão dele sai (R8).
+      if (linha.motivo_desativacao === 'pediu-para-sair') await this.supressao.apagar(c, id)
       return this.lerUm(c, clinicaId, fuso, id)
     })
   }

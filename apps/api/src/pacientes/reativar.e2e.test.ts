@@ -354,6 +354,47 @@ describe('reativar depois de "pediu-para-sair"', () => {
     expect(t.rows[0]!.motivo).toBe(motivo)
   })
 
+  it('pediu para sair grava a supressão por telefone e por nome (só HMAC, trilha oculta); voltar a pedido a apaga (spec medx-o-que-e-desta-clinica R8)', async () => {
+    const nome = `Titular Que Saiu ${++n}`
+    const id = (
+      await c.migrate.query<{ id: string }>(
+        `INSERT INTO pacientes (clinica_id, nome, telefone) VALUES ($1, $2, '(71) 99876-5432') RETURNING id`,
+        [c.clinica, nome],
+      )
+    ).rows[0]!.id
+    const supressoes = async () =>
+      (
+        await c.migrate.query<{ tipo: string; supressao_hmac: string }>(
+          'SELECT tipo, supressao_hmac FROM supressoes_de_agenda_externa WHERE paciente_id = $1 ORDER BY tipo',
+          [id],
+        )
+      ).rows
+    await desativarComRazao(id, { razao: 'pediu-para-sair' }).expect(200)
+    const gravadas = await supressoes()
+    expect(gravadas.map((s) => s.tipo)).toEqual(['nome', 'telefone'])
+    for (const s of gravadas) {
+      expect(s.supressao_hmac).toMatch(/^h:[0-9a-f]{64}$/)
+      expect(s.supressao_hmac).not.toContain('98765')
+    }
+    const trilha = await c.migrate.query<{ para: Record<string, unknown> }>(
+      `SELECT para FROM auditoria WHERE clinica_id = $1 AND entidade = 'supressoes_de_agenda_externa' AND acao = 'criou'
+        ORDER BY id DESC LIMIT 2`,
+      [c.clinica],
+    )
+    expect(trilha.rows).toHaveLength(2)
+    for (const t of trilha.rows) expect(t.para['supressao_hmac']).toBe('[oculto]')
+
+    // Desativar outra razão não grava supressão.
+    const outro = await ativo()
+    await desativarComRazao(outro, { razao: 'duplicado' }).expect(200)
+    expect(
+      (await c.migrate.query('SELECT 1 FROM supressoes_de_agenda_externa WHERE paciente_id = $1', [outro])).rowCount,
+    ).toBe(0)
+
+    await reativarCom(id, { confirmoQueOTitularPediu: true, motivo: 'Titular ligou e pediu para voltar' }).expect(201)
+    expect(await supressoes()).toEqual([])
+  })
+
   it.each(['duplicado', 'erro-de-cadastro', 'outro'])('razão "%s": reativar segue simples', async (razao) => {
     const id = await ativo()
     await desativarComRazao(id, { razao }).expect(200)
