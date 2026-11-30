@@ -16,10 +16,10 @@ import {
  * sair da tela apaga o ensaio, exatamente como o `ENSAIO = null` do protótipo
  * (L2798, L2934). `roteiro-sem-gravar.test.ts` varre o código para provar.
  *
- * **O Mapa de Maturidade não está aqui, e de propósito** (gate LGPD 1b,
- * `g8-gate-lgpd.md` §10): ele entra com a Etapa 1, junto com as respostas
- * gravadas, e o cálculo do índice nasce então em `packages/domain`, numa
- * conta só para servidor e tela.
+ * **O Mapa de Maturidade não está aqui, e de propósito:** ele é montado no
+ * briefing gravado (`components/carteira/briefing-*`), com a conta de
+ * `packages/domain/src/briefing/mapa.ts`, uma só para servidor e tela. O
+ * ensaio não calcula índice nenhum.
  */
 
 export type Resposta = string | readonly string[]

@@ -37,6 +37,7 @@ import { CarteiraIndicadoresDaClinicaModule } from './carteira/indicadores-da-cl
 import { CarteiraPlanilhasModule } from './carteira/planilhas/planilhas-carteira.module'
 import { CarteiraConteudoModule } from './carteira/conteudo/conteudo.module'
 import { CarteiraMensagensModule } from './carteira/mensagens/mensagens.module'
+import { CarteiraBriefingModule } from './carteira/briefing/briefing.module'
 import { CarteiraChecklistsModule } from './carteira/checklists/checklists.module'
 import { CarteiraResumoModule } from './carteira/resumo/resumo-semanal.module'
 import { CarteiraVisaoGeralModule } from './carteira/painel/visao-geral.module'
@@ -72,6 +73,7 @@ import { TarefasModule } from './tarefas/tarefas.module'
     CarteiraConteudoModule,
     CarteiraMensagensModule,
     CarteiraChecklistsModule,
+    CarteiraBriefingModule,
     CarteiraResumoModule,
     CarteiraVisaoGeralModule,
     // O épico 8: as campanhas e o Painel geral da CLÍNICA.

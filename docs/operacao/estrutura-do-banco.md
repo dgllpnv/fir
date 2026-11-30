@@ -244,6 +244,7 @@ Sem `clinica_id`. `fir_app` não tem privilégio nenhum aqui.
 | `planilhas_do_cliente` | Planilhas de indicadores lidas (worker-planilhas) |
 | `anexos_carteira` | Anexos, cifrados no volume; estado da varredura. SD |
 | `modelos_de_checklist`, `itens_de_modelo`, `checklist_do_cliente`, `entradas_de_cliente_existente` | Checklists e entrada de cliente |
+| `briefings_carteira` | Briefing gravado do cliente (respostas por pergunta); o Mapa de Maturidade é derivado. Fora do trigger de auditoria: a trilha guarda só o fato |
 | `mensagens_comerciais`, `roteiros_comerciais`, `envios_de_mensagem`, `configuracao_da_carteira` | Mensagens e WhatsApp |
 | `materiais_da_biblioteca`, `envios_de_material` | Biblioteca de materiais |
 | `usuarios_do_portal`, `sessoes_do_portal`, `tentativas_do_portal` | Login do portal do grupo |

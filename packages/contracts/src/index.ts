@@ -58,6 +58,7 @@ export * from './uso-carteira'
 export * from './rotina-carteira'
 export * from './mensagens-carteira'
 export * from './checklists-carteira'
+export * from './briefing-carteira'
 export * from './asana-carteira'
 export * from './segundo-fator-carteira'
 // G8 3C — resumo semanal da carteira.

@@ -165,8 +165,7 @@ export function TelaDoEnsaio({
               ))}
               {b.id === 'encerramento' ? (
                 <p className="brief-faixa-info">
-                  Ao concluir o briefing, a ferramenta cria a tarefa de receber o acesso ao sistema, a tarefa da
-                  reunião com o time e passa a gerar as reuniões semanais a partir da data informada.
+                  No briefing real, estes combinados ficam gravados na ficha da cliente.
                 </p>
               ) : null}
             </section>
@@ -186,7 +185,7 @@ export function TelaDoEnsaio({
               <p className="nota">Nenhuma pergunta marcada para depois.</p>
             )}
             <p className="brief-secao-nota">
-              No briefing real, estas pendências viram mensagem para a cliente e tarefas para a equipe.
+              No briefing real, estas pendências ficam na ficha, com a lista pronta para mandar à cliente.
             </p>
           </section>
         </div>

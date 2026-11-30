@@ -3328,3 +3328,267 @@ a.visao-linha:focus-visible { outline: 2px solid var(--gold-ink); outline-offset
 .carteira-kpi-valor b { font-family: var(--display); font-size: 20px; font-weight: 600; color: var(--ink); }
 .carteira-kpi-valor span { font-size: 13px; color: var(--muted); }
 .carteira-kpi-prazo { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---------- Briefing gravado e Mapa de Maturidade ---------- */
+
+/*
+ * `apps/web/src/components/carteira/briefing-*` e as rotas
+ * `/carteira/clientes/[id]/briefing/**`. A tela de conduzir reusa as classes
+ * `brief-` do ensaio (bloco "Roteiros de briefing", mais acima); aqui só entra
+ * o que o briefing gravado tem a mais, e o Mapa (`mapa-`).
+ *
+ * Contraste: só pares que `contraste.test.ts` já mede. Texto de aviso usa
+ * `--warn-ink` (nunca `--warn`), texto sobre `--gold-soft` usa
+ * `--on-gold-soft`, e as faixas do Mapa levam a cor na borda e no ponto,
+ * com o texto em `--ink` (como `.ficha-saude`).
+ */
+
+/* ----- aba Briefing da ficha ----- */
+.brief-lista { list-style: none; margin: 0; padding: 0; display: grid; min-width: 0; }
+.brief-lista-item { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
+.brief-lista-item:first-child { border-top: 0; padding-top: 2px; }
+.brief-lista-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
+.brief-lista-titulo {
+  min-width: 0;
+  min-height: 40px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.brief-lista-detalhe { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.brief-estado {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--gold);
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.brief-estado::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
+.brief-estado.brief-estado-concluido { border-color: var(--ok); }
+.brief-estado.brief-estado-concluido::before { background: var(--ok); }
+
+/* ----- o aviso da visão geral ("Briefing ainda não realizado") ----- */
+.brief-chamada {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  background: var(--gold-soft);
+  color: var(--on-gold-soft);
+  border: 1px solid var(--gold);
+  border-radius: var(--r);
+}
+.brief-chamada-texto { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; font-size: 13px; line-height: 1.45; }
+.brief-chamada-texto b { font-family: var(--display); font-size: 18px; font-weight: 600; }
+
+/* ----- conduzir ----- */
+.brief-trava { border: 0; margin: 0; padding: 0; min-width: 0; }
+.brief-trava:disabled .brief-entrada,
+.brief-trava:disabled .brief-opcao,
+.brief-trava:disabled .brief-nivel,
+.brief-trava:disabled .brief-chave { cursor: default; opacity: 0.75; }
+.brief-trava:disabled .brief-entrada:hover,
+.brief-trava:disabled .brief-nivel:hover,
+.brief-trava:disabled .brief-chave:hover { border-color: var(--line); }
+
+/* O estado do salvamento acompanha a rolagem: quem digita no bloco 9 precisa
+   ver que salvou sem voltar ao topo. Abaixo de 900 px há a barra de topo. */
+.brief-salvamento {
+  position: sticky;
+  top: 72px;
+  z-index: 2;
+  justify-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  max-width: 100%;
+  min-height: 28px;
+  margin-bottom: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.brief-salvamento.brief-salvamento-erro { border-color: var(--bad); color: var(--ink); }
+.brief-salvamento .link { min-height: 32px; font-size: 12.5px; }
+@media (min-width: 900px) {
+  .brief-salvamento { top: 12px; }
+}
+
+.brief-pendencias-grupo { display: grid; gap: 6px; margin-top: 4px; }
+.brief-entrada.brief-resumo-texto { min-height: 240px; font-size: 13px; line-height: 1.5; resize: vertical; }
+
+/* ----- Mapa de Maturidade ----- */
+.mapa { display: grid; gap: 16px; min-width: 0; }
+.mapa-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.mapa-vazio-titulo { font-family: var(--display); font-size: 22px; font-weight: 600; margin: 0; }
+
+.mapa-abertura {
+  display: grid;
+  gap: 16px;
+  align-items: center;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  min-width: 0;
+}
+@container carteira-tela (min-width: 820px) {
+  .mapa-abertura { grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: 20px; padding: 22px 24px; }
+}
+.mapa-abertura-texto { display: grid; gap: 10px; justify-items: start; min-width: 0; }
+.mapa-abertura-radar { min-width: 0; }
+.mapa-nome {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: clamp(26px, 3.4vw, 40px);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.mapa-indice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--muted); }
+.mapa-indice b { font-family: var(--display); font-size: 72px; font-weight: 600; line-height: 0.95; color: var(--gold-ink); }
+.mapa-indice em { font-style: normal; font-weight: 600; margin-left: 6px; }
+.mapa-sobe { color: var(--ok); }
+.mapa-desce { color: var(--bad); }
+@container carteira-tela (min-width: 560px) {
+  .mapa-indice b { font-size: 92px; }
+}
+.mapa-leitura { margin: 0; font-size: 15px; line-height: 1.6; max-width: 62ch; }
+
+.mapa-faixa {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  justify-self: start;
+  align-self: start;
+}
+.mapa-faixa::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.mapa-faixa-bom { border-color: var(--ok); }
+.mapa-faixa-bom::before { background: var(--ok); }
+.mapa-faixa-atencao { border-color: var(--warn); }
+.mapa-faixa-atencao::before { background: var(--warn); }
+.mapa-faixa-critico { border-color: var(--bad); }
+.mapa-faixa-critico::before { background: var(--bad); }
+
+.mapa-radar { display: block; width: 100%; max-width: 440px; height: auto; margin: 0 auto; }
+.mapa-radar-grade { fill: none; stroke: var(--line); stroke-width: 1; }
+.mapa-radar-inicial { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.mapa-radar-agora { fill: var(--gold); fill-opacity: 0.28; stroke: var(--gold-ink); stroke-width: 2; stroke-linejoin: round; }
+.mapa-radar-ponto { fill: var(--gold-ink); }
+.mapa-radar-rotulo { fill: var(--muted); font-family: var(--body); font-size: 13px; }
+.mapa-radar-valor { fill: var(--ink); font-family: var(--body); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mapa-legenda { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; font-size: 12.5px; color: var(--muted); }
+.mapa-legenda > span { display: inline-flex; align-items: center; gap: 6px; }
+.mapa-legenda-traco { display: inline-block; width: 18px; border-top: 2px solid var(--gold-ink); }
+.mapa-legenda-traco.mapa-legenda-tracejado { border-top: 2px dashed var(--muted); }
+
+.mapa-pilares { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
+@container carteira-tela (min-width: 520px) {
+  .mapa-pilares { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container carteira-tela (min-width: 980px) {
+  .mapa-pilares { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+.mapa-pilar {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  min-width: 0;
+}
+.mapa-pilar-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 600; }
+.mapa-pilar-topo b { font-family: var(--display); font-size: 26px; font-weight: 600; }
+.mapa-pilar-nota { font-size: 12px; color: var(--muted); }
+.mapa-tom-bom { color: var(--ok); }
+.mapa-tom-atencao { color: var(--warn-ink); }
+.mapa-tom-critico { color: var(--bad); }
+.mapa-tom-vazio { color: var(--muted); }
+.mapa-prioridade { color: var(--bad); }
+
+.mapa-barra { display: block; width: 100%; height: 12px; }
+.mapa-barra-fundo { fill: var(--line); }
+.mapa-barra-bom { fill: var(--ok); }
+.mapa-barra-atencao { fill: var(--warn); }
+.mapa-barra-critico { fill: var(--bad); }
+.mapa-barra-antes { fill: var(--ink); }
+
+/* Seção com fio em cima, não cartão. */
+.mapa-secao { display: grid; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); min-width: 0; }
+.mapa-secao h2 { margin: 0; font-family: var(--display); font-size: 20px; font-weight: 600; }
+.mapa-secao-cabeca { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.mapa-secao-cabeca > span { font-size: 12.5px; color: var(--muted); }
+.mapa-mudo { font-size: 13px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+
+.mapa-citacoes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+.mapa-citacoes figure { margin: 0; padding: 4px 0 4px 14px; border-left: 3px solid var(--gold); min-width: 0; }
+.mapa-citacoes blockquote { margin: 0; font-family: var(--display); font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+.mapa-citacoes figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
+
+.mapa-prioridades { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+@container carteira-tela (min-width: 820px) {
+  .mapa-prioridades { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.mapa-prioridades > li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  background: var(--gold-soft);
+  color: var(--on-gold-soft);
+  border-radius: var(--r);
+  min-width: 0;
+}
+.mapa-prioridades > li > div { min-width: 0; overflow-wrap: anywhere; }
+.mapa-prioridades .mapa-mudo { margin-top: 3px; font-size: 12.5px; color: var(--on-gold-soft); }
+.mapa-numero { flex: none; font-family: var(--display); font-size: 34px; font-weight: 600; line-height: 0.95; }
+
+.mapa-pontos { list-style: none; margin: 0; padding: 0; display: grid; }
+.mapa-pontos > li { display: grid; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
+.mapa-pontos > li:first-child { border-top: 0; padding-top: 0; }
+@container carteira-tela (min-width: 560px) {
+  .mapa-pontos > li { grid-template-columns: 190px minmax(0, 1fr); align-items: start; }
+}
+.mapa-ponto-texto { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.mapa-ponto-pergunta { font-weight: 600; font-size: 14.5px; line-height: 1.4; }
+.mapa-acao { font-size: 13px; font-weight: 600; color: var(--gold-ink); line-height: 1.45; }
+
+.mapa-semanas { display: grid; gap: 10px; }
+@container carteira-tela (min-width: 520px) {
+  .mapa-semanas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container carteira-tela (min-width: 980px) {
+  .mapa-semanas { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.mapa-semana { display: grid; gap: 6px; align-content: start; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); min-width: 0; }
+.mapa-semana > b { font-family: var(--display); font-size: 18px; font-weight: 600; }
+.mapa-semana ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.mapa-semana li { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 6px; align-items: start; line-height: 1.4; }
+.mapa-semana li > i { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--line); }
+.mapa-semana li small { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.mapa-semana li.mapa-item-prioritario { font-weight: 600; }
+.mapa-semana li.mapa-item-prioritario > i { background: var(--bad); }

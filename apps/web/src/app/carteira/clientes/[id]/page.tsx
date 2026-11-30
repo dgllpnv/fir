@@ -15,6 +15,7 @@ import Link from 'next/link'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useState } from 'react'
 import Anexos from '@/components/carteira/anexos'
+import { BriefingsDoCliente } from '@/components/carteira/briefing-do-cliente'
 import CampanhasDoCliente from '@/components/carteira/campanhas-do-cliente'
 import { ChecklistDoCliente } from '@/components/carteira/checklist-do-cliente'
 import { DocumentosDoCliente } from '@/components/carteira/documentos-do-cliente'
@@ -249,7 +250,7 @@ function FichaDoCliente() {
             aoAvisar={setRecado}
           />
         ) : aba === 'diagnostico' ? (
-          <AbaDeBriefing />
+          <BriefingsDoCliente clienteId={cliente.id} />
         ) : aba === 'checklist' ? (
           <ChecklistDoCliente clienteId={cliente.id} />
         ) : aba === 'plano' ? (
@@ -302,28 +303,4 @@ function contadores(r: Resumo): Record<Aba, number | string | null> {
     documentos: r.documentos ? r.documentos.documentos.length : null,
     reunioes: r.reunioes ? r.reunioes.reunioes.length : null,
   }
-}
-
-/**
- * **A ABA "BRIEFING"** (`cDiagnostico`, L2410). As respostas gravadas do
- * briefing e o Mapa de Maturidade estão FORA até a ADR da Etapa 1 e o texto
- * do jurídico (ADR 0013 §1, gate LGPD 1a, D-22 item 5). O que já existe é o
- * roteiro para ler e ensaiar sem gravar nada (ticket 3E) — e é para lá que
- * a aba leva.
- */
-function AbaDeBriefing() {
-  return (
-    <section className="ficha-painel" aria-labelledby="ficha-briefing-titulo">
-      <div className="ficha-painel-cabeca">
-        <h2 id="ficha-briefing-titulo">Briefing</h2>
-        <Link className="btn" href="/carteira/metodo/roteiros">
-          Abrir o roteiro
-        </Link>
-      </div>
-      <p className="ficha-vazio">
-        O roteiro de briefing guia a primeira reunião com a cliente, com as perguntas de cada programa. Por
-        enquanto ele serve para ler e ensaiar: as respostas ainda não ficam gravadas na ficha.
-      </p>
-    </section>
-  )
 }

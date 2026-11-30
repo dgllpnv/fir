@@ -257,3 +257,15 @@ A clínica é controladora; nós somos operadores. A minuta de DPA e o que ela p
 
 ## 8. Conta de equipe desativada (`/carteira/equipe`)
 Complementa as linhas 37, 124 e 131-134. Base: art. 7º, V e IX (sem art. 11). **Prazo:** vínculo + 5 anos. **Ao desativar:** anular `telefone`, aniversário, `mostrar_aniversario` e `funcao`; reativar exige reinformar. **Depois do prazo:** `nome` vira `ex-pessoa-<8 hex>` (dívida D9, gatilho: 1º desligamento real). Desativar é estado, nunca exclusão. **Enquanto o Supabase não for desligado, desativar aqui exige desativar lá** (checklist em `docs/decisoes.md`). A trilha da equipe grava "nome alterado"/"telefone alterado", sem valor.
+
+## 9. Briefing gravado do cliente (`briefings_carteira`, D-28)
+
+Controladora: a Firmare. Titular: a decisora da clínica. Sem dado de paciente (a tela avisa em todo texto livre; o roteiro não pergunta por paciente, por filhos nem avalia colaboradora por nome).
+
+| Dado | Finalidade | Base legal | Prazo | No fim |
+|---|---|---|---|---|
+| Respostas de negócio (números, processos, sistemas, níveis do Mapa) | Diagnóstico que fundamenta o plano contratado | Art. 7º, V | Vigência do contrato mais 5 anos | Eliminar |
+| Respostas pessoais da decisora (formação, agenda, outros locais) | Conhecer quem lidera | Art. 7º, V | Encerramento mais 90 dias | Eliminar |
+| "Impressões de quem conduziu" e as falas citadas no Mapa | Planejar a abordagem | Art. 7º, IX. Acessível à titular (art. 18) | Encerramento mais 90 dias | Eliminar |
+
+A trilha guarda só o fato (criou, concluiu, reabriu, acessou), sem conteúdo. **A eliminação no fim do prazo ainda não tem rotina automática:** é manual até existir o job. O Mapa de Maturidade não é gravado, é recalculado das respostas.

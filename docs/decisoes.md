@@ -726,6 +726,18 @@ Nada muda em rotas, permissões, conteúdo das telas e no painel do superadmin (
 
 **Paciente desativado (I3):** o telefone deixa de sair em `/v1/tarefas`, Hoje e campanhas quando o paciente está desativado; nome e tarefas continuam. **Pendente, decisão do dono:** esconder das listas as tarefas ABERTAS de paciente desativado.
 
+## D-28 · O briefing passa a ser gravado, com o Mapa de Maturidade (2026-11-30)
+
+Pedido da PO em 29/11: conduzir o briefing de um cliente e gerar o Mapa de Maturidade na ficha. A tela dizia que o roteiro só servia para ler e ensaiar.
+
+**Decisão do dono (30/11):** construir já, sem ADR própria e sem esperar o texto do jurídico. Substitui o item 5 da D-22 e o veto 1b do `specs/g8-gate-lgpd.md` no que diz respeito às respostas gravadas e ao Mapa.
+
+**O que entrou:** conduzir o briefing com as respostas salvas durante a digitação, "Perguntar depois" e "Não se aplica", pendências, concluir e reabrir, resumo para copiar, Mapa de Maturidade (índice, radar, prioridades, pontos de atuação, plano de 4 semanas, texto para copiar) e a reaplicação do mapa comparando com o inicial. Tabela `briefings_carteira` (migration `0123`), contas em `packages/domain/src/briefing/`.
+
+**O que foi mantido do gate, porque não custa e protege:** o roteiro com os três cortes (A57 a A59); "Impressões de quem conduziu" fora de todo texto copiado; aviso de não escrever nome de paciente; a trilha guarda só o fato (criou, concluiu, reabriu, acessou), nunca a resposta; acesso pela tela de clientes, com RLS por grupo e "só a minha carteira"; o ensaio continua sem gravar e sem copiar.
+
+**O que ficou de fora:** transcrição e IA (seguem vetadas); tarefas automáticas ao concluir e pendências virando tarefa; levar respostas ao cadastro; briefing de lead; "Briefings a fazer" no painel; rotina de eliminação no fim do prazo de retenção (os prazos estão em `compliance/retencao.md`, a eliminação ainda é manual).
+
 ## O que ainda depende do dono
 
 | # | Pendência | Quem destrava | Bloqueia |

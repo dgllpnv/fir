@@ -24,10 +24,10 @@
  *
  * Por isso a versão não é a `2026.10b` do protótipo: é outro conteúdo.
  *
- * Fica FORA o `PLANO_MES` (L2185–2190): é conteúdo do relatório do Mapa de
- * Maturidade, que entra só na Etapa 1 (gate LGPD 1b).
+ * O `PLANO_MES` (L2185–2190) e a conta do Mapa de Maturidade ficam em
+ * `./mapa.ts`, junto com o briefing gravado.
  *
- * Este arquivo é só DADO. O ensaio (`components/carteira/roteiro-*`) lê daqui
+ * Este arquivo é só DADO. O ensaio (`apps/web`, `components/carteira/roteiro-*`) lê daqui
  * e nunca grava nada — gate LGPD A1.
  */
 

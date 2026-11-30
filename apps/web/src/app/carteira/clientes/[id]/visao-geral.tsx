@@ -9,6 +9,7 @@ import type {
 import { cicloNaFicha } from '@fir/domain'
 import { formatarDinheiro } from '@fir/ui'
 import Link from 'next/link'
+import { AvisoDeBriefing } from '@/components/carteira/briefing-do-cliente'
 import { AvisoDeEntrada } from '@/components/carteira/checklist-aviso-de-entrada'
 import { ProgressoDoChecklist } from '@/components/carteira/checklist-do-cliente'
 import { IndicacoesDoCliente } from '@/components/carteira/indicacoes-do-cliente'
@@ -83,6 +84,7 @@ export default function VisaoGeral({
   return (
     <div className="ficha-visao">
       <AvisoDeEntrada clienteId={cliente.id} />
+      <AvisoDeBriefing clienteId={cliente.id} />
 
       <div className="ficha-grade">
         <section className="ficha-painel" aria-labelledby="ficha-cadastro-titulo">

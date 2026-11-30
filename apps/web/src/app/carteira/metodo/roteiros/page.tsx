@@ -22,8 +22,8 @@ import { ErroDaCarteira } from '../../pecas'
  *     aplica", ver o progresso e o resumo, e recomeçar (`ensaiar`, L2900;
  *     `vDiag` com `d.ensaio`).
  *
- * O Mapa de Maturidade (B8) fica para a Etapa 1 do gate LGPD: o botão está no
- * lugar do protótipo e abre uma tela que explica isso, sem calcular nada.
+ * O Mapa de Maturidade (B8) fica no briefing gravado, na ficha da cliente (D-28):
+ * aqui o botão abre uma tela que diz isso, sem calcular nada.
  *
  * O ensaio é um `useState` desta página e mais nada (gate LGPD A1): sem
  * chamada à API, sem `localStorage`/`sessionStorage`, sem rota que receba

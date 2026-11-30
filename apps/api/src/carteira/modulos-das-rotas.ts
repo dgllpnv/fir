@@ -37,6 +37,9 @@ export const TELAS_DAS_ROTAS: readonly Linha[] = [
   ['*', /^(reunioes|documentos|materiais|anexos)(\/|$)/, 'clientes'],
   ['*', /^acessos-do-portal(\/|$)/, 'clientes'],
   ['*', /^checkins-internos(\/|$)/, 'clientes'],
+  // O briefing gravado é parte da ficha. "Só a minha carteira" é conferida no
+  // serviço: `briefings/:id` não traz o cliente no caminho.
+  ['*', /^briefings(\/|$)/, 'clientes'],
   // A lista de cobranças de UM cliente aparece na ficha (redigida sem
   // `valores`); o painel do mês e as baixas são a tela de Mensalidades, que o
   // protótipo só mostra a quem vê valores (`painelMensalidades`, L720).

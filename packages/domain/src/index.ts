@@ -60,3 +60,6 @@ export * from './faturamento-externo'
 export * from './sugestao-de-setor'
 // Indicadores & Insights (OKR, KPI e relatórios), T1.
 export * from './indicadores'
+// Briefing gravado e Mapa de Maturidade da carteira.
+export * from './briefing/roteiro'
+export * from './briefing/mapa'

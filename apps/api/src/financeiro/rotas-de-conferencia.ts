@@ -371,6 +371,8 @@ export const ROTAS_FORA_DA_CONFERENCIA: readonly RotaForaDaConferencia[] = [
   { caminho: '/v1/carteira/clientes/:id/campanhas', razao: 'Campanhas de um cliente (G8 1C): agregado mensal com supressão k=5, redigido. Não é agregado de caixa aberto.' },
   { caminho: '/v1/carteira/clientes/:id/reunioes', razao: 'Atas de reunião de um cliente (G8 1B): texto, encaminhamentos e saúde. Nenhum valor, nenhum agregado de caixa.' },
   { caminho: '/v1/carteira/clientes/:id/reunioes/asana-importados', razao: 'Ids de tarefa do Asana que já têm ata do cliente (G8 4B), para a prévia da importação. Nenhum valor, nenhum agregado de caixa.' },
+  { caminho: '/v1/carteira/clientes/:id/briefings', razao: 'Os briefings de um cliente (D-28): programa, dia, progresso e o índice do Mapa de Maturidade. Nenhum valor, nenhum agregado de caixa.' },
+  { caminho: '/v1/carteira/briefings/:id', razao: 'Um briefing gravado (D-28): as respostas do roteiro, em texto. "R$" ali é anotação da consultora, não entra em conta. Nenhum agregado de caixa.' },
   { caminho: '/v1/carteira/clientes/:id/documentos', razao: 'Documentos de um cliente (G8 1B): título, link e visibilidade. Nenhum valor.' },
   { caminho: '/v1/carteira/clientes/:id/materiais', razao: 'Materiais enviados a um cliente (G8 1B). Nenhum valor.' },
   { caminho: '/v1/carteira/biblioteca', razao: 'Biblioteca geral de materiais (G8 1B). Nenhum valor.' },

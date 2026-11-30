@@ -31,6 +31,9 @@ function arquivosDe(dir: string): string[] {
 
 const naoTeste = (c: string) => /\.tsx?$/.test(c) && !c.endsWith('.test.ts')
 
+const semComentarios = (codigo: string): string =>
+  codigo.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+
 const ARQUIVOS = [
   join(SRC, 'conteudo', 'roteiro-briefing.ts'),
   ...arquivosDe(join(SRC, 'app', 'carteira', 'metodo', 'roteiros')).filter(naoTeste),
@@ -41,9 +44,7 @@ const ARQUIVOS = [
 ].map((caminho) => ({
   caminho,
   nome: caminho.slice(SRC.length + 1).replace(/\\/g, '/'),
-  codigo: readFileSync(caminho, 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:])\/\/.*$/gm, '$1'),
+  codigo: semComentarios(readFileSync(caminho, 'utf8')),
 }))
 
 describe('a varredura leu os arquivos do ticket', () => {
@@ -90,6 +91,8 @@ describe('A1 — nenhum caminho por onde uma resposta sairia do navegador', () =
     const PERMITIDOS = new Set([
       'react',
       '@/conteudo/roteiro-briefing',
+      // O roteiro mora no domínio, que é puro (zero I/O); `conteudo/roteiro-briefing.ts` o repassa.
+      '@fir/domain',
       '@/components/modal',
       '@/components/estados',
       '@/lib/formato',
@@ -138,17 +141,20 @@ describe('A3 e A4 — sem cópia, e o aviso à vista', () => {
   })
 })
 
-describe('Etapa 0 — o Mapa de Maturidade não é construído (gate LGPD 1b)', () => {
+describe('o ensaio não monta o Mapa de Maturidade: ele fica no briefing gravado', () => {
   const mapa = ARQUIVOS.find((a) => a.nome.endsWith('roteiro-mapa.tsx'))?.codigo ?? ''
 
   it('nenhum cálculo de índice, faixa, prioridade ou plano em arquivo nenhum do ticket', () => {
     for (const a of ARQUIVOS) {
-      expect(a.codigo, a.nome).not.toMatch(/indiceDoPilar|indiceGeral|dadosDoMapa|faixaDoIndice|PLANO_DO_MES|Gestão reativa|Gestão estruturada/)
+      expect(a.codigo, a.nome).not.toMatch(/indiceDoPilar|indiceGeral|dadosDoMapa|faixaDoIndice|mapaDeMaturidade|indiceDasNotas|notaDaPergunta|textoDoRelatorioDoMapa|PLANO_DO_MES|Gestão reativa|Gestão estruturada/)
     }
   })
 
-  it('o botão do protótipo leva a uma tela que diz que o Mapa vem depois, sem receber as respostas', () => {
-    expect(mapa).toContain('Chega numa próxima etapa')
+  it('o botão do protótipo leva a uma tela que diz onde o Mapa está, sem receber as respostas', () => {
+    expect(mapa).toContain('O Mapa fica no briefing gravado')
+    expect(mapa).toContain('aba Briefing')
+    expect(mapa).toContain('O ensaio continua sem salvar nada')
+    expect(mapa).not.toContain('próxima etapa')
     expect(mapa).not.toMatch(/\bensaio\s*[:=]/)
     expect(mapa).not.toMatch(/EstadoDoEnsaio/)
   })
@@ -157,7 +163,16 @@ describe('Etapa 0 — o Mapa de Maturidade não é construído (gate LGPD 1b)', 
 describe('A5 + A57–A59 — o roteiro nasce com os três cortes', () => {
   const perguntas = ROTEIRO.flatMap((b) => b.perguntas)
   const porId = (id: string) => perguntas.find((p) => p.id === id)
-  const conteudo = ARQUIVOS.find((a) => a.nome === 'conteudo/roteiro-briefing.ts')?.codigo ?? ''
+  // O roteiro mora no domínio; `conteudo/roteiro-briefing.ts` só o repassa. Os
+  // cortes são cobrados no arquivo que tem o texto das perguntas.
+  const conteudo = semComentarios(
+    readFileSync(join(SRC, '..', '..', '..', 'packages', 'domain', 'src', 'briefing', 'roteiro.ts'), 'utf8'),
+  )
+
+  it('a varredura leu o roteiro do domínio, e não um arquivo vazio', () => {
+    expect(conteudo).toContain('export const ROTEIRO')
+    expect(conteudo).toContain('pessoas_por_funcao')
+  })
 
   it('A57 — nenhuma pergunta sobre filhos', () => {
     expect(porId('filhos')).toBeUndefined()
