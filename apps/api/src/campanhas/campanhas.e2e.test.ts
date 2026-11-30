@@ -579,6 +579,99 @@ describe('importarCampanha — idempotente TRÊS vezes, por esquema', () => {
       ],
     }).expect(200)
     expect(r.body).toMatchObject({ criadas: 1, novosPacientes: 1, ignoradas: 3 })
+    // Sem `linha` no envio, o número é a POSIÇÃO, a partir de 1 — e a
+    // repetida diz onde o nome apareceu primeiro.
+    expect(r.body.linhasIgnoradas).toEqual([
+      { linha: 2, nome: 'MARTA ALVES', motivo: 'nome_repetido', linhaDoPrimeiro: 1 },
+      { linha: 3, nome: '', motivo: 'sem_nome', linhaDoPrimeiro: null },
+      { linha: 4, nome: 'Rosa Lima', motivo: 'responsavel_inativo', linhaDoPrimeiro: null },
+    ])
+  })
+
+  /**
+   * **OS MOTIVOS, CADA UM COM A LINHA DA PLANILHA.** A cliente via só
+   * "23 ignoradas" e lia como defeito. `linha` é o número que a TELA manda (o
+   * cabeçalho é a linha 1, e ela pula as linhas em branco) — o servidor só o
+   * devolve, e por isso os números aqui têm buracos de propósito.
+   *
+   * **`paciente_desativado` NÃO APARECE AQUI, E ISSO É MEDIDO, não esquecido.**
+   * O `ON CONFLICT` do cadastro é parcial em `ativo`: o nome de um paciente
+   * desativado não conflita com nada, e a lista CRIA um cadastro novo, ativo,
+   * com o mesmo nome — a linha vira tarefa. O ramo que devolveria esse motivo
+   * existe no serviço e hoje não é alcançado. Este teste fixa o que acontece;
+   * se a regra mudar (não recriar quem a clínica desativou), é aqui que ela
+   * aparece, com `{ linha: 5, motivo: 'paciente_desativado' }`.
+   */
+  it('cada linha ignorada volta com a linha da planilha, o nome e o motivo', async () => {
+    await criar().expect(201)
+    const c = (await listar())[0]!
+    // Quem saiu da clínica: pessoa DAQUI, inativa.
+    const saiu = (
+      await migrate.query<{ id: string }>(
+        `INSERT INTO pessoas (clinica_id, nome, usuario, senha_hash, admin, perfil_id, ativo, desativada_em)
+         SELECT clinica_id, 'Quem Saiu', $2, senha_hash, false, perfil_id, false, now()
+           FROM pessoas WHERE id = $1 RETURNING id`,
+        [recepcao, `saiu-${Date.now()}`],
+      )
+    ).rows[0]!.id
+    // Paciente desativado com o mesmo nome de uma linha da lista.
+    const inativo = await umPaciente('Clara Dias')
+    await migrate.query(`UPDATE pacientes SET ativo = false, desativado_em = now() WHERE id = $1`, [inativo])
+    // Já tem a tarefa aberta deste tipo nesta campanha.
+    await umaTarefa(c.id, await umPaciente('Bia Rocha'), 'Recaptação', 'aberta')
+
+    const linha = (n: number, nome: string, responsavelId = recepcao) => ({
+      linha: n, nome, telefone: '', aniversario: '', prazo: '2026-11-25', responsavelId, obs: '',
+    })
+    const corpo = {
+      tipo: 'Recaptação',
+      descricao: '',
+      linhas: [
+        linha(2, 'Marta Alves'),
+        linha(3, 'Bia Rocha'),
+        linha(5, 'Clara Dias'),
+        linha(6, '   '),
+        linha(9, 'Rosa Lima', saiu),
+        // Outra grafia, e com o índice e o valor que a planilha da cliente traz:
+        // a chave é o nome LIMPO, e o valor não volta na resposta.
+        linha(14, '7. márta  ALVES - R$ 1.500'),
+      ],
+    }
+    const r = await importar(c.id, corpo).expect(200)
+
+    expect(r.body).toMatchObject({ criadas: 2, novosPacientes: 2, ignoradas: 4 })
+    expect(r.body.linhasIgnoradas).toEqual([
+      { linha: 3, nome: 'Bia Rocha', motivo: 'tarefa_ja_aberta', linhaDoPrimeiro: null },
+      { linha: 6, nome: '', motivo: 'sem_nome', linhaDoPrimeiro: null },
+      { linha: 9, nome: 'Rosa Lima', motivo: 'responsavel_inativo', linhaDoPrimeiro: null },
+      { linha: 14, nome: 'márta ALVES', motivo: 'nome_repetido', linhaDoPrimeiro: 2 },
+    ])
+
+    // A reimportação continua idempotente (regra 26), e agora DIZ por quê: a
+    // Marta que entrou na primeira vez volta como tarefa já aberta.
+    const de_novo = await importar(c.id, corpo).expect(200)
+    expect(de_novo.body).toMatchObject({ criadas: 0, novosPacientes: 0, ignoradas: 6 })
+    expect(de_novo.body.linhasIgnoradas[0]).toEqual({
+      linha: 2, nome: 'Marta Alves', motivo: 'tarefa_ja_aberta', linhaDoPrimeiro: null,
+    })
+
+    // Nada das linhas ignoradas foi gravado: nem paciente novo, nem tarefa.
+    // As duas "Clara Dias" são a desativada, intocada, e a que a lista criou.
+    const pacientes = await migrate.query<{ nome: string; ativo: boolean }>(
+      `SELECT nome, ativo FROM pacientes WHERE clinica_id = $1 ORDER BY nome, ativo`,
+      [clinica],
+    )
+    expect(pacientes.rows).toEqual([
+      { nome: 'Bia Rocha', ativo: true },
+      { nome: 'Clara Dias', ativo: false },
+      { nome: 'Clara Dias', ativo: true },
+      { nome: 'Marta Alves', ativo: true },
+    ])
+    const tarefas = await migrate.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM tarefas WHERE clinica_id = $1 AND campanha_id = $2`,
+      [clinica, c.id],
+    )
+    expect(tarefas.rows[0]!.n).toBe('3')
   })
 
   /**

@@ -93,7 +93,16 @@ export function lerTabelaDeCampanha(
   const desconhecidos = new Set<string>()
   let prazosIlegiveis = 0
 
-  for (const linha of m.corpo) {
+  /**
+   * O número de cada linha **como a usuária o vê na planilha**. `mapear` tira
+   * as linhas em branco antes de separar o cabeçalho, então a posição em
+   * `corpo` não é a linha do Excel: uma linha vazia no meio deslocaria todas
+   * as de baixo. Aqui o mesmo filtro é refeito guardando o índice de origem.
+   */
+  const numeros = tabela.flatMap((r, i) => (r.some((v) => v.trim() !== '') ? [i + 1] : []))
+  const pulo = numeros.length - m.corpo.length
+
+  for (const [k, linha] of m.corpo.entries()) {
     const original = celula(linha, m.indices, 'nome')
     const limpo = limparNomeDeLista(original)
     const nome = limpo.nome
@@ -119,6 +128,7 @@ export function lerTabelaDeCampanha(
     }
 
     linhas.push({
+      linha: numeros[pulo + k] ?? m.primeira + k,
       nome: nome.slice(0, 120),
       telefone: celula(linha, m.indices, 'telefone').slice(0, 30),
       aniversario: diaCivilDaPlanilha(celula(linha, m.indices, 'aniversario')),

@@ -73,6 +73,9 @@ export const METRICA_EM_DINHEIRO: MetricaDeCampanha = 'receita'
 /** O limite de linhas de uma importação. É o `MAX_IMPORT` dela. */
 export const MAX_LINHAS_DA_CAMPANHA = 2000
 
+/** A última linha que uma planilha do Excel tem. Só teto de sanidade do rótulo. */
+const MAX_LINHA_DA_PLANILHA = 1_048_576
+
 // ---------------------------------------------------------------------------
 // ESCRITA
 // ---------------------------------------------------------------------------
@@ -159,6 +162,14 @@ export const LinhaDaCampanha = z
     valorDeReferencia: dinheiroEmTexto
       .refine((v) => v === null || v >= 0n, 'o valor da lista não pode ser negativo')
       .optional(),
+    /**
+     * O número da linha **como a usuária a vê** na planilha (o cabeçalho é a
+     * linha 1) ou no texto colado. Só a tela sabe: ela pula o cabeçalho e as
+     * linhas em branco antes de enviar. Não entra em regra nenhuma — volta em
+     * `linhasIgnoradas` para a explicação apontar a linha certa. Ausente: vale
+     * a posição no envio, a partir de 1.
+     */
+    linha: z.number().int().min(1).max(MAX_LINHA_DA_PLANILHA).optional(),
   })
   .strict()
 export type LinhaDaCampanha = z.infer<typeof LinhaDaCampanha>
@@ -189,6 +200,49 @@ export const ImportarCampanha = z
   .strict()
 export type ImportarCampanha = z.infer<typeof ImportarCampanha>
 
+/**
+ * Por que uma linha da lista não virou tarefa. **Enum fechado**: a tela tem
+ * uma frase e uma saída para cada um, e um motivo novo sem frase seria uma
+ * linha ignorada sem explicação — o defeito que esta lista existe para tirar.
+ */
+export const MotivoDeLinhaIgnorada = z.enum([
+  /** O nome ficou vazio depois de limpo. */
+  'sem_nome',
+  /** `responsavelId` não é pessoa ATIVA desta clínica. */
+  'responsavel_inativo',
+  /** O mesmo nome (sem acento, caixa e espaços) já veio numa linha anterior do envio. */
+  'nome_repetido',
+  /**
+   * O paciente da linha não está entre os ATIVOS depois do cadastro.
+   * Declarado para a regra "não recriar quem a clínica desativou" (regra 27);
+   * hoje a importação cria um cadastro novo ao lado do desativado e este
+   * motivo não é devolvido — ver `campanhas.e2e.test.ts`.
+   */
+  'paciente_desativado',
+  /** Já há tarefa aberta desse tipo para o paciente nesta campanha (regra 26). */
+  'tarefa_ja_aberta',
+])
+export type MotivoDeLinhaIgnorada = z.infer<typeof MotivoDeLinhaIgnorada>
+
+/**
+ * Uma linha que não virou tarefa, e por quê.
+ *
+ * **`nome` é PII** (regra 21): volta só nesta resposta, para quem acabou de
+ * enviar a própria lista. Não é gravado em tabela nenhuma e não vai para log.
+ */
+export const LinhaIgnoradaDaCampanha = z
+  .object({
+    /** A linha na planilha, como a usuária a vê (`LinhaDaCampanha.linha`). */
+    linha: z.number().int().min(1),
+    /** O nome como veio na linha, já sem o índice e o valor; `''` quando não havia. */
+    nome: z.string(),
+    motivo: MotivoDeLinhaIgnorada,
+    /** Só em `nome_repetido`: a linha em que o nome apareceu primeiro. */
+    linhaDoPrimeiro: z.number().int().min(1).nullable(),
+  })
+  .strict()
+export type LinhaIgnoradaDaCampanha = z.infer<typeof LinhaIgnoradaDaCampanha>
+
 export const CampanhaImportada = z
   .object({
     /** Tarefas criadas. */
@@ -206,6 +260,12 @@ export const CampanhaImportada = z
      * silêncio.
      */
     ignoradas: z.number().int(),
+    /**
+     * As mesmas linhas de `ignoradas`, uma a uma, na ordem da planilha:
+     * `linhasIgnoradas.length === ignoradas`. O total sozinho deixava a
+     * usuária sem saber quais nem por quê.
+     */
+    linhasIgnoradas: z.array(LinhaIgnoradaDaCampanha),
   })
   .strict()
 export type CampanhaImportada = z.infer<typeof CampanhaImportada>

@@ -1,6 +1,7 @@
 'use client'
 
 import type {
+  CampanhaImportada,
   CampanhaNaLista,
   Campanhas,
   ListaDaEquipe,
@@ -23,6 +24,7 @@ import { dataDoDiaCivil, diaCurto, plural } from '@/lib/formato'
 import { baixarModeloDeCampanha } from '@/lib/modelos'
 import { lerTabela } from '@/lib/planilha'
 import { Carregando, Erro, Toast, Vazio } from './estados'
+import { contagemPorMotivo, textoDaLinhaIgnorada } from './linhas-ignoradas-da-campanha'
 
 /**
  * **Comercial › Campanhas** (MANUAL cap. 9) — a LISTA do mês (`vCampanhas`).
@@ -384,6 +386,10 @@ function Cartao({
  * mesmo arquivo três vezes cria a tarefa uma vez. A tela diz os quatro
  * números de volta, e `ignoradas` é o que torna *"importei de novo e não
  * aconteceu nada"* uma resposta em vez de um silêncio.
+ *
+ * **Quando há linha ignorada, o resultado NÃO é um toast:** fica na tela até
+ * a usuária fechar (`ResultadoDaImportacao`), com a linha, o nome e o motivo
+ * de cada uma. O total sozinho era lido como defeito.
  */
 export function Importar({
   campanha,
@@ -407,6 +413,12 @@ export function Importar({
   const [tabelaDoArquivo, setTabelaDoArquivo] = useState<string[][] | null>(null)
   const [nomeDoArquivo, setNomeDoArquivo] = useState('')
   const [erroDoArquivo, setErroDoArquivo] = useState<string | null>(null)
+  /**
+   * A resposta da última importação que deixou linha de fora. Só em memória
+   * desta tela: os nomes são de paciente e não vão para `localStorage`, URL
+   * nem log.
+   */
+  const [resultado, setResultado] = useState<CampanhaImportada | null>(null)
   const equipe = useDados<ListaDaEquipe>(aberto ? 'v1/equipe' : null)
   const pessoas = useMemo(() => equipe.dados?.equipe ?? [], [equipe.dados])
 
@@ -427,24 +439,34 @@ export function Importar({
   const arquivoLido: Lidas | null = doArquivo !== null && !('erro' in doArquivo) ? doArquivo : null
   const erroDaTabela = doArquivo !== null && 'erro' in doArquivo ? doArquivo.erro : null
 
+  const painelDoResultado =
+    resultado === null ? null : (
+      <ResultadoDaImportacao resultado={resultado} aoFechar={() => setResultado(null)} />
+    )
+
   if (!aberto) {
     return (
-      <button type="button" className="link" onClick={() => setAberto(true)}>
-        Importar lista
-      </button>
+      <>
+        <button type="button" className="link" onClick={() => setAberto(true)}>
+          Importar lista
+        </button>
+        {painelDoResultado}
+      </>
     )
   }
 
   const coladas = texto
     .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== '')
-    .map((l) => {
+    // O número é o da linha no texto colado, contado ANTES de tirar as vazias:
+    // é o que a usuária conta olhando a caixa.
+    .map((l, i) => ({ l: l.trim(), linha: i + 1 }))
+    .filter(({ l }) => l !== '')
+    .map(({ l, linha }) => {
       // `nome; telefone; aniversário` — ponto e vírgula, vírgula ou tabulação,
       // como a planilha colada vier. A tela só SEPARA; quem decide o que é
       // nome válido e o que vira cadastro é o servidor.
       const [nome = '', telefone = '', aniversario = ''] = l.split(/[;\t,]/).map((x) => x.trim())
-      return { nome, telefone, aniversario, prazo, responsavelId, obs: '' }
+      return { linha, nome, telefone, aniversario, prazo, responsavelId, obs: '' }
     })
 
   /**
@@ -498,24 +520,21 @@ export function Importar({
   const enviar = async () => {
     setEnviando(true)
     try {
-      const r = await chamar<{
-        criadas: number
-        novosPacientes: number
-        pacientesCompletados: number
-        ignoradas: number
-      }>(`v1/campanhas/${campanha.id}/importar`, {
+      const r = await chamar<CampanhaImportada>(`v1/campanhas/${campanha.id}/importar`, {
         method: 'POST',
         body: JSON.stringify({ tipo, descricao: '', linhas }),
       })
       setAberto(false)
       setTexto('')
       aoImportar()
-      avisar(
-        `${plural(r.criadas, 'tarefa criada', 'tarefas criadas')} · ` +
-          `${plural(r.novosPacientes, 'paciente novo', 'pacientes novos')}` +
-          (r.pacientesCompletados > 0 ? ` · ${r.pacientesCompletados} completados` : '') +
-          (r.ignoradas > 0 ? ` · ${r.ignoradas} ignoradas` : ''),
-      )
+      // Uma mensagem por vez (`docs/design.md` §4): com linha ignorada, o
+      // resumo vai no painel que fica; sem nenhuma, o toast de sempre.
+      if (r.ignoradas > 0) {
+        setResultado(r)
+      } else {
+        setResultado(null)
+        avisar(resumoDaImportacao(r))
+      }
     } catch (e: unknown) {
       avisar(e instanceof Error ? e.message : 'Não consegui importar.')
     } finally {
@@ -524,6 +543,8 @@ export function Importar({
   }
 
   return (
+    <>
+    {painelDoResultado}
     <div className="importar-campanha">
       <p className="nota" style={{ marginTop: 0 }}>
         Uma pessoa por linha: <b>nome; telefone; aniversário</b>. Telefone e aniversário são
@@ -651,6 +672,85 @@ export function Importar({
         </button>
         <button type="button" className="link" onClick={() => setAberto(false)}>
           Cancelar
+        </button>
+      </div>
+    </div>
+    </>
+  )
+}
+
+/** "90 tarefas criadas · 6 pacientes novos · 84 completados" — só os números que o servidor contou. */
+function resumoDaImportacao(r: CampanhaImportada): string {
+  return (
+    `${plural(r.criadas, 'tarefa criada', 'tarefas criadas')} · ` +
+    `${plural(r.novosPacientes, 'paciente novo', 'pacientes novos')}` +
+    (r.pacientesCompletados > 0 ? ` · ${r.pacientesCompletados} completados` : '')
+  )
+}
+
+/** Acima disto a lista linha por linha nasce recolhida (`docs/design.md` §1). */
+const LISTA_ABERTA_ATE = 6
+
+/**
+ * **O que a importação deixou de fora, e por quê.**
+ *
+ * Fica na tela até a usuária fechar — um toast some antes de ela achar a
+ * linha 14 na planilha. A contagem por motivo e a saída de cada um ficam
+ * sempre à vista; a lista linha por linha recolhe quando é longa.
+ *
+ * Usa o bloco `.importar-campanha` (a mesma caixa do formulário, que já ocupa
+ * a linha inteira da faixa de ações) e não tem coluna: em 390 px cada linha é
+ * um parágrafo que quebra, e nada rola na horizontal.
+ */
+function ResultadoDaImportacao({
+  resultado: r,
+  aoFechar,
+}: {
+  resultado: CampanhaImportada
+  aoFechar: () => void
+}) {
+  const n = r.linhasIgnoradas.length
+  const [aberta, setAberta] = useState(n <= LISTA_ABERTA_ATE)
+  const lista = { margin: 0, paddingLeft: 18, display: 'grid', gap: 6, overflowWrap: 'anywhere' } as const
+
+  return (
+    <div className="importar-campanha" role="group" aria-label="Resultado da importação">
+      <p role="status" style={{ margin: 0 }}>
+        <b>Lista importada.</b> <span className="num">{resumoDaImportacao(r)}</span>
+      </p>
+      <p style={{ margin: 0 }}>
+        <b className="num">{plural(r.ignoradas, 'linha ignorada', 'linhas ignoradas')}.</b>{' '}
+        <span className="nota">
+          {r.ignoradas === 1 ? 'Ela não virou tarefa' : 'Elas não viraram tarefa'}; o resto da lista
+          entrou normalmente. Se corrigir a planilha, pode importar o arquivo inteiro de novo: quem
+          já entrou não é duplicado.
+        </span>
+      </p>
+      <ul style={lista}>
+        {contagemPorMotivo(r.linhasIgnoradas).map((c) => (
+          <li key={c.motivo}>
+            <b className="num">{c.texto}.</b> <span className="nota">{c.oQueFazer}</span>
+          </li>
+        ))}
+      </ul>
+      {n === 0 ? null : (
+        <details open={aberta} onToggle={(e) => setAberta(e.currentTarget.open)}>
+          <summary className="link" style={{ minHeight: 32 }}>
+            {aberta ? 'Recolher a lista' : `Ver ${n === 1 ? 'a linha' : `as ${n} linhas`}, uma por uma`}
+          </summary>
+          <ul
+            className="num"
+            style={{ ...lista, marginTop: 8, fontSize: 13.5, maxHeight: '60vh', overflowY: 'auto' }}
+          >
+            {r.linhasIgnoradas.map((l, i) => (
+              <li key={`${l.linha}-${i}`}>{textoDaLinhaIgnorada(l)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <div className="acoes-de-tela">
+        <button type="button" className="btn ghost" onClick={aoFechar}>
+          Fechar
         </button>
       </div>
     </div>

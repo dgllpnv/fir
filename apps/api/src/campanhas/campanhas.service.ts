@@ -6,9 +6,11 @@ import type {
   ConsultaDeCampanhas,
   ConsultaDeTarefasDaCampanha,
   ImportarCampanha,
+  LinhaIgnoradaDaCampanha,
   LinhaPorPessoa,
   LinhaPorTipo,
   MetricaDeCampanha,
+  MotivoDeLinhaIgnorada,
   RascunhoDeCampanha,
   SalvarCampanha,
   SituacaoDaCampanha,
@@ -764,6 +766,8 @@ export class CampanhasService {
       ).rows.map((r) => r.chave)
 
       type Limpa = {
+        /** A posição no envio — é por ela que a linha ignorada acha o próprio número. */
+        posicao: number
         chave: string
         nome: string
         telefone: string
@@ -774,20 +778,62 @@ export class CampanhasService {
         valorDeReferencia: bigint | null
       }
       const limpas: Limpa[] = []
-      const vistas = new Set<string>()
-      let ignoradas = 0
+      /** A chave de nome → a linha da planilha em que ela apareceu primeiro. */
+      const vistas = new Map<string, number>()
+      /**
+       * **CADA LINHA IGNORADA, COM O MOTIVO** — o total sozinho deixava a
+       * usuária sem saber quais nem por quê, e ela lia como defeito.
+       *
+       * O nome é PII (regra 21): vive só nesta lista, que volta na resposta de
+       * quem acabou de enviar a própria planilha. Não é gravado e não vai para
+       * log — não ponha esta lista num `logger`.
+       */
+      const fora: (LinhaIgnoradaDaCampanha & { readonly posicao: number })[] = []
+      const ignorar = (
+        posicao: number,
+        motivo: MotivoDeLinhaIgnorada,
+        linhaDoPrimeiro: number | null = null,
+      ): void => {
+        const l = dados.linhas[posicao]
+        fora.push({
+          posicao,
+          linha: l?.linha ?? posicao + 1,
+          nome: (l?.nome ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
+          motivo,
+          linhaDoPrimeiro,
+        })
+      }
+      /** Na ordem da planilha: os motivos saem de dois laços diferentes. */
+      const linhasIgnoradas = (): LinhaIgnoradaDaCampanha[] =>
+        fora
+          .sort((a, b) => a.posicao - b.posicao)
+          .map(({ linha, nome, motivo, linhaDoPrimeiro }) => ({ linha, nome, motivo, linhaDoPrimeiro }))
+
       for (const [i, l] of dados.linhas.entries()) {
         const chave = chaves[i] ?? ''
         // Linha sem nome, com responsável inválido, ou REPETIDA no próprio
         // arquivo: ignorada, e a importação continua. Perder o lote inteiro
         // por causa de uma célula em branco é o jeito caro de descobrir que a
         // planilha tinha uma célula em branco.
-        if (chave === '' || !ativos.has(l.responsavelId) || vistas.has(chave)) {
-          ignoradas++
+        //
+        // A ORDEM dos três é a de sempre, e a linha recusada pelo responsável
+        // não reserva o nome: a repetição seguinte, com responsável válido, entra.
+        if (chave === '') {
+          ignorar(i, 'sem_nome')
           continue
         }
-        vistas.add(chave)
+        if (!ativos.has(l.responsavelId)) {
+          ignorar(i, 'responsavel_inativo')
+          continue
+        }
+        const primeira = vistas.get(chave)
+        if (primeira !== undefined) {
+          ignorar(i, 'nome_repetido', primeira)
+          continue
+        }
+        vistas.set(chave, l.linha ?? i + 1)
         limpas.push({
+          posicao: i,
           chave,
           nome: l.nome.replace(/\s+/g, ' ').slice(0, 120),
           telefone: l.telefone,
@@ -803,7 +849,13 @@ export class CampanhasService {
         })
       }
       if (limpas.length === 0) {
-        return { criadas: 0, novosPacientes: 0, pacientesCompletados: 0, ignoradas }
+        return {
+          criadas: 0,
+          novosPacientes: 0,
+          pacientesCompletados: 0,
+          ignoradas: fora.length,
+          linhasIgnoradas: linhasIgnoradas(),
+        }
       }
 
       /**
@@ -879,8 +931,14 @@ export class CampanhasService {
         // Paciente inativo com o mesmo nome: o `ON CONFLICT` é parcial em
         // `ativo`, e a regra 27 manda não ressuscitar quem a clínica
         // desativou. A linha é ignorada, não recriada.
+        //
+        // MEDIDO (campanhas.e2e, "cada linha ignorada…"): hoje este ramo NÃO é
+        // alcançado por esse caminho. Justamente por o índice ser parcial, o
+        // nome de um desativado não conflita e o `INSERT` acima cria um
+        // cadastro novo, ativo, com o mesmo nome. O motivo fica declarado para
+        // o dia em que a regra passar a valer; mudá-la é decisão de produto.
         if (pacienteId === undefined) {
-          ignoradas++
+          ignorar(l.posicao, 'paciente_desativado')
           continue
         }
         const r = await c.query(
@@ -909,11 +967,17 @@ export class CampanhasService {
             l.valorDeReferencia === null ? null : l.valorDeReferencia.toString(),
           ],
         )
-        if (r.rowCount === 0) ignoradas++
+        if (r.rowCount === 0) ignorar(l.posicao, 'tarefa_ja_aberta')
         else criadas++
       }
 
-      return { criadas, novosPacientes, pacientesCompletados, ignoradas }
+      return {
+        criadas,
+        novosPacientes,
+        pacientesCompletados,
+        ignoradas: fora.length,
+        linhasIgnoradas: linhasIgnoradas(),
+      }
     })
   }
 

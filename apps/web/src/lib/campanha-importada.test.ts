@@ -48,6 +48,7 @@ describe('planilha de campanha', () => {
     ])
     expect(r.linhas).toEqual([
       {
+        linha: 2,
         nome: 'Marta Alves',
         telefone: '(71) 99999-0000',
         aniversario: '1984-03-12',
@@ -93,6 +94,22 @@ describe('planilha de campanha', () => {
   it('linha sem nome é descartada, não enviada com nome vazio', () => {
     const r = ler([...MODELO, ['', '71999990000', '', '', '', '', ''], ['Rosa Lima']])
     expect(r.linhas.map((l) => l.nome)).toEqual(['Rosa Lima'])
+  })
+
+  it('cada linha leva o número que a usuária vê no Excel: cabeçalho é a 1, e linha em branco conta', () => {
+    const r = ler([
+      ...MODELO,
+      ['Marta Alves'],
+      ['', '', '', '', '', '', ''],
+      ['', '71999990000', '', '', '', '', ''],
+      ['Rosa Lima'],
+    ])
+    expect(r.linhas.map((l) => [l.linha, l.nome])).toEqual([[2, 'Marta Alves'], [5, 'Rosa Lima']])
+  })
+
+  it('sem cabeçalho, a primeira linha de dados é a linha 1', () => {
+    const r = ler([['Marta Alves', '71999990000'], ['Rosa Lima', '']])
+    expect(r.linhas.map((l) => l.linha)).toEqual([1, 2])
   })
 
   it('observação acima de 300 caracteres é cortada antes do envio', () => {
