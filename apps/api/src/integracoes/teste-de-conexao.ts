@@ -109,7 +109,7 @@ class RecusaDaConta extends Error {
 // Lista branca: só `status`, e de cada um só id e nome. Tipos, setores e
 // profissionais do catálogo não entram (minimização, B.0).
 const Catalogo = z.object({
-  status: z.array(z.object({ id: z.number().int().min(0).max(32767), nome: z.string().nullable() })).max(500),
+  status: z.array(z.object({ id: z.number().int().min(0).max(32767), nome: z.string().nullable().optional() })).max(500),
 })
 
 /** Nome de escopo vem do MedX: só o formato conhecido entra na mensagem, e no máximo seis. */
@@ -191,8 +191,12 @@ export class TesteDeConexao {
   }
 
   private async verificar(clinicaId: string, impressao: string, chave: string): Promise<Verificacao> {
+    // Em que passo o teste parou: só o NOME do passo vai para o log (nunca a
+    // resposta do MedX). Sem isto, "formato inesperado" não dizia onde.
+    let passo = 'token'
     try {
       const s = await this.leitor.sessao(clinicaId, impressao, chave)
+      passo = 'usuario'
       const u = await this.leitor.usuarioAtual(s)
       const escopos = [...s.escopos]
       // Só o que FALTA recusa. Permissão a mais (escrita, prontuário) não
@@ -206,6 +210,7 @@ export class TesteDeConexao {
       if (sobram.length > 0) {
         console.log(`[integracoes] clínica ${clinicaId}: o usuário do MedX tem ${sobram.length} permissão(ões) que a integração não usa`)
       }
+      passo = 'unidades'
       // O documento entra só no HMAC da impressão (R1), dentro do leitor.
       const { unidades, empresas } = await this.leitor.catalogoDeUnidades(s, (id, documento) =>
         this.impressoes.daUnidade(PROVEDOR, id, documento),
@@ -218,6 +223,7 @@ export class TesteDeConexao {
       if (empresas > 1) {
         console.log(`[integracoes] clínica ${clinicaId}: ${unidades.length} unidade(s) do MedX com ${empresas} documentos diferentes`)
       }
+      passo = 'setores'
       const setores = await this.leitor.catalogoDeSetores(s)
       return {
         tipo: 'ok',
@@ -233,6 +239,7 @@ export class TesteDeConexao {
       // Só o código do catálogo atravessa; qualquer outra coisa vira "contrato".
       const codigo = e instanceof ErroDoMedx ? e.codigo : 'contrato'
       if (codigo === 'recusada') console.warn(`[integracoes] ALERTA clínica ${clinicaId}: o MedX recusou a chave`)
+      else console.warn(`[integracoes] clínica ${clinicaId}: o teste de conexão parou no passo "${passo}" (${codigo})`)
       return { tipo: 'recusada', erro: MENSAGENS_DO_MEDX[codigo], escopos: [], unidades: 0, nome: null }
     }
   }

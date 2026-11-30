@@ -118,28 +118,68 @@ describe('leituras', () => {
     }
   })
 
-  it('setores: id e nome limpos, sem repetição; sem `page`, uma página só', async () => {
-    const { t, pedidos } = comToken(() => ({
-      setores: [
+  // O envelope paginado do OpenAPI (`AgendaSetorResponsePageResponse`): a
+  // lista em `items`, mais `page` e `meta`. É a forma que o MedX real devolve.
+  const paginaDeSetores = (items: unknown, page: Record<string, unknown> = {}) => ({
+    items,
+    page: { limit: 100, hasMore: false, nextCursor: null, total: null, ...page },
+    meta: { requestId: 'req-1', generatedAt: '2026-11-30T10:00:00-03:00' },
+  })
+  const setoresDe = async (leitor: LeitorDoMedx) => leitor.catalogoDeSetores(await leitor.sessao('c1', 'i', 'k'))
+
+  it('setores: lê a lista de `items`, no envelope do OpenAPI; id e nome limpos, sem repetição, sem telefone', async () => {
+    const { t, pedidos } = comToken(() =>
+      paginaDeSetores([
         { id: 3, nome: 'Clínica\tNorte', smsDdd: '74', smsTelefone: '999990000' },
-        { id: 3, nome: 'De novo' },
-        { id: 4, nome: null },
-      ],
-    }))
+        { id: 3, nome: 'De novo', smsDdd: null, smsTelefone: null },
+        { id: 4, nome: null, smsDdd: null, smsTelefone: null },
+        { id: 5 },
+      ]),
+    )
     const leitor = new LeitorDoMedx(t, () => 0)
-    expect(await leitor.catalogoDeSetores(await leitor.sessao('c1', 'i', 'k'))).toEqual([
+    const r = await setoresDe(leitor)
+    expect(r).toEqual([
       { id: '3', nome: 'Clínica Norte' },
       { id: '4', nome: 'Setor 4' },
+      { id: '5', nome: 'Setor 5' },
     ])
-    expect(pedidos.at(-1)).toMatchObject({ metodo: 'GET', caminho: '/agenda/setores' })
+    expect(JSON.stringify(r)).not.toContain('999990000')
+    expect(pedidos.at(-1)).toMatchObject({ metodo: 'GET', caminho: '/agenda/setores', query: { Limit: '100' } })
+  })
+
+  it('setores: segue o `page.nextCursor` até o fim', async () => {
+    const { t, pedidos } = comToken((p) =>
+      p.query?.['Cursor'] === undefined
+        ? paginaDeSetores([{ id: 1, nome: 'A' }], { hasMore: true, nextCursor: 'c2' })
+        : paginaDeSetores([{ id: 2, nome: 'B' }]),
+    )
+    expect(await setoresDe(new LeitorDoMedx(t, () => 0))).toEqual([
+      { id: '1', nome: 'A' },
+      { id: '2', nome: 'B' },
+    ])
+    expect(pedidos.filter((p) => p.caminho === '/agenda/setores').map((p) => p.query?.['Cursor'])).toEqual([undefined, 'c2'])
+  })
+
+  it('setores: `items` nulo (o OpenAPI permite) é catálogo vazio; sem `page`, uma página só', async () => {
+    const { t } = comToken(() => paginaDeSetores(null))
+    expect(await setoresDe(new LeitorDoMedx(t, () => 0))).toEqual([])
+    const { t: semPagina } = comToken(() => ({ items: [{ id: 9, nome: 'Único' }] }))
+    expect(await setoresDe(new LeitorDoMedx(semPagina, () => 0))).toEqual([{ id: '9', nome: 'Único' }])
+  })
+
+  it('setores: a lista com outro nome (o palpite antigo, `setores`) ou sem lista é contrato inválido, nunca catálogo vazio', async () => {
+    for (const ruim of [{ setores: [{ id: 3, nome: 'Norte' }], page: { hasMore: false } }, { page: { hasMore: false } }, {}]) {
+      const { t } = comToken(() => ruim)
+      await expect(setoresDe(new LeitorDoMedx(t, () => 0))).rejects.toMatchObject({ codigo: 'contrato' })
+    }
   })
 
   it('tetos (R9): mais de 500 itens, ou páginas demais, abortam o catálogo inteiro', async () => {
     const muitos = Array.from({ length: 501 }, (_, i) => ({ id: i + 1, nome: `U${i}` }))
-    const { t } = comToken((p) => (p.caminho === '/agenda/setores' ? { setores: muitos } : { unidades: muitos, page: { hasMore: false } }))
+    const { t } = comToken((p) => (p.caminho === '/agenda/setores' ? paginaDeSetores(muitos) : { unidades: muitos, page: { hasMore: false } }))
     const leitor = new LeitorDoMedx(t, () => 0)
     await expect(unidadesDe(leitor)).rejects.toMatchObject({ codigo: 'catalogo_grande' })
-    await expect(leitor.catalogoDeSetores(await leitor.sessao('c1', 'i', 'k'))).rejects.toMatchObject({ codigo: 'catalogo_grande' })
+    await expect(setoresDe(leitor)).rejects.toMatchObject({ codigo: 'catalogo_grande' })
     // Exatamente 500 cabe.
     const { t: t500 } = comToken(() => ({ unidades: muitos.slice(0, 500), page: { hasMore: false } }))
     expect((await unidadesDe(new LeitorDoMedx(t500, () => 0))).unidades).toHaveLength(500)

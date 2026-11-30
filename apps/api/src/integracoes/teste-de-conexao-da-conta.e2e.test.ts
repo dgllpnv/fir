@@ -51,12 +51,14 @@ const transporte: Transporte = async (p) => {
   if (p.caminho === '/token') return JSON.stringify({ accessToken: `jwt-${token}`, expiresInSeconds: 900, scope: ESCOPOS })
   if (p.caminho === '/agenda/usuario-atual') return JSON.stringify({ id: conta.usuario, nome: 'Integração FIR' })
   if (p.caminho === '/financas/unidades') return JSON.stringify({ unidades: conta.unidades, page: { hasMore: false } })
-  if (p.caminho === '/agenda/setores') return JSON.stringify({ setores: conta.setores })
+  if (p.caminho === '/agenda/setores') return JSON.stringify({ items: conta.setores, page: { limit: 100, hasMore: false, nextCursor: null, total: null }, meta: { requestId: 'falso', generatedAt: '2026-01-01T00:00:00-03:00' } })
   if (p.caminho === '/agenda/catalogos') return JSON.stringify({ status: [{ id: 0, nome: 'Agendado' }] })
   throw new Error(`rota inesperada ${p.caminho}`)
 }
 
-let idSeguinte = 3_000_000 + randomBytes(2).readUInt16BE(0) * 100
+// Teto abaixo de 9.000.000: o CNES falso é `9.000.000 + id % 999.999`, e um id de
+// setor nessa faixa coincidia com o CNES de uma unidade e reprovava a busca por proibidos.
+let idSeguinte = 3_000_000 + randomBytes(2).readUInt16BE(0) * 80
 const novoId = () => ++idSeguinte
 const documento = () => {
   const d = String(randomBytes(6).readUIntBE(0, 6)).padStart(14, '0')

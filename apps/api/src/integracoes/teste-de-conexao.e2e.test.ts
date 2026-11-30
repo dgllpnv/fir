@@ -36,7 +36,7 @@ const transporte: Transporte = async (p) => {
   if (p.caminho === '/token') return JSON.stringify({ accessToken: 'jwt', expiresInSeconds: 900, scope: medx.escopos })
   if (p.caminho === '/agenda/usuario-atual') return JSON.stringify(medx.usuario)
   if (p.caminho === '/financas/unidades') return JSON.stringify({ unidades: medx.unidades, page: { hasMore: false } })
-  if (p.caminho === '/agenda/setores') return JSON.stringify({ setores: medx.setores, page: { hasMore: false } })
+  if (p.caminho === '/agenda/setores') return JSON.stringify({ items: medx.setores, page: { limit: 100, hasMore: false, nextCursor: null, total: null }, meta: { requestId: 'falso', generatedAt: '2026-01-01T00:00:00-03:00' } })
   if (p.caminho === '/agenda/catalogos') {
     if (medx.catalogo instanceof ErroDoMedx) throw medx.catalogo
     return JSON.stringify(medx.catalogo)

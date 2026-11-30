@@ -69,7 +69,7 @@ const transporte: Transporte = async (p) => {
   }
   if (p.caminho === '/agenda/usuario-atual') return JSON.stringify({ id: conta.usuario, nome: 'Integração FIR' })
   if (p.caminho === '/financas/unidades') return JSON.stringify({ unidades: conta.unidades, page: { hasMore: false } })
-  if (p.caminho === '/agenda/setores') return JSON.stringify({ setores: conta.setores })
+  if (p.caminho === '/agenda/setores') return JSON.stringify({ items: conta.setores, page: { limit: 100, hasMore: false, nextCursor: null, total: null }, meta: { requestId: 'falso', generatedAt: '2026-01-01T00:00:00-03:00' } })
   if (p.caminho === '/agenda/catalogos') return JSON.stringify({ status: [{ id: 0, nome: 'Agendado' }] })
   throw new Error(`rota inesperada ${p.caminho}`)
 }

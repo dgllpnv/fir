@@ -57,10 +57,18 @@ const Unidades = z.object({
   ),
   page: Pagina,
 })
-// O OpenAPI não descreve a paginação de `/agenda/setores`: sem `page`, é uma
-// página só (a calibração C.0, passo 1, confere a forma com a chave real).
+// `/agenda/setores` devolve o envelope paginado comum do OpenAPI
+// (`AgendaSetorResponsePageResponse`): a lista vem em `items`, com `page`
+// e `meta` — o mesmo dos agendamentos e dos lançamentos, e NÃO o do catálogo
+// de finanças, que nomeia a lista pela categoria (`unidades`). Supor
+// `setores` aqui quebrou o teste de conexão de toda chave real. O OpenAPI
+// marca `items` como anulável: nulo é lista vazia. `page` não é obrigatório
+// no OpenAPI: sem ele, é uma página só.
 const Setores = z.object({
-  setores: z.array(z.object({ id: z.number().int(), nome: texto })),
+  items: z
+    .array(z.object({ id: z.number().int(), nome: texto }))
+    .nullable()
+    .transform((xs) => xs ?? []),
   page: Pagina.default({ hasMore: false }),
 })
 
@@ -210,9 +218,9 @@ export class LeitorDoMedx {
       { Limit: '100' },
       Setores,
       (p) => {
-        lidos += p.setores.length
+        lidos += p.items.length
         if (lidos > MAXIMO_DO_CATALOGO) throw new ErroDoMedx('catalogo_grande')
-        for (const x of p.setores) {
+        for (const x of p.items) {
           const id = idSeguro(x.id)
           if (!porId.has(id)) porId.set(id, { id, nome: ou(x.nome, 200) ?? `Setor ${id}` })
         }
