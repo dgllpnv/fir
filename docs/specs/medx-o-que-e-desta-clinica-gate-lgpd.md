@@ -46,7 +46,8 @@ A ADR 0017 §1 diz: "`Grupo` NÃO implica mesma controladora [...] nenhum agrega
   - (a) o **titular da conta do MedX**: nome de quem responde pela conta, sem documento;
   - (b) quem assinou **pelo titular**, e quem assinou **pela clínica** quando não é a mesma pessoa;
   - (c) uma declaração de que o titular autoriza o uso da chave **nesta clínica**, restrito à unidade e ao setor ou profissionais escolhidos (R2 e R3);
-  - (d) a versão do termo.
+  - (d) a versão do termo;
+  - (e) **(desde 2026-12-03)** que, para sugerir o setor certo, a FIR conta quantas consultas cada setor da conta tem nos 14 dias seguintes, guardando só a quantidade. Texto proposto: *"Para sugerir o setor correto da agenda, a FIR pode contar quantas consultas cada setor da conta tem nos próximos 14 dias. Somente a quantidade é registrada; nenhum dado de paciente dos setores não escolhidos é armazenado."* (ADR `2026-12-03-contar-consultas-por-setor-no-teste`).
   "Ligar agenda" e "Ligar faturamento" ficam desabilitados sem (a) a (c). A checagem da migration 0092 (`termo_assinado_em IS NOT NULL`) se estende a esses campos.
 - **R2**, no item "Trocar de clínica do MedX", acrescentar: *"Trocar a unidade, o setor ou os profissionais registra na trilha a confirmação do titular (data e quem confirmou). Sem ela, a troca não é gravada."*
 - **A.0**: o item "como revogar" ganha o caso da chave compartilhada (ver R-3).

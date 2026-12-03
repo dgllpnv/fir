@@ -1,3 +1,4 @@
+import { RelogioFixo } from '@fir/domain'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -12,6 +13,7 @@ import {
   declararAtorSistema,
   participarDoGrupoDeTeste,
 } from '../../banco/limpeza-de-teste'
+import { RELOGIO } from '../../comum/relogio'
 import { registrarCookie } from '../../main'
 
 /**
@@ -33,6 +35,16 @@ const URL_MIG =
 
 const SENHA = 'quatro-pedras-no-caminho'
 const sufixo = randomBytes(4).toString('hex')
+
+/**
+ * O relógio do servidor, fixo (regra 24: a data de negócio é do servidor, e o
+ * teste a fixa). Uma quarta-feira no MEIO do mês: as duas segundas da fixture
+ * (9 e 16/11) caem no mesmo mês que a meta mensal avalia. Com o relógio real,
+ * nos primeiros dias do mês as segundas anteriores eram do mês passado, a
+ * meta mensal ficava sem lançamento no mês e o percentual saía null — para a
+ * titular e para a segunda conta igualmente.
+ */
+const AGORA = new Date('2026-11-18T15:00:00Z')
 
 let app: NestFastifyApplication
 let migrate: pg.Client
@@ -95,13 +107,13 @@ const lerPortal = async (usuario: string): Promise<Secao[]> => {
 }
 
 const segundaAtras = (semanas: number): string => {
-  const d = new Date()
+  const d = new Date(AGORA)
   const dow = (d.getUTCDay() + 6) % 7 // 0 = segunda
   d.setUTCDate(d.getUTCDate() - dow - 7 * semanas)
   return d.toISOString().slice(0, 10)
 }
 const mesAtras = (meses: number): string => {
-  const d = new Date()
+  const d = AGORA
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - meses, 1)).toISOString().slice(0, 10)
 }
 
@@ -270,7 +282,10 @@ beforeAll(async () => {
     [indicador, grupoA, segundaAtras(1), segundaAtras(0), gestaoA],
   )
 
-  const mod = await Test.createTestingModule({ imports: [AppModule] }).compile()
+  const mod = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(RELOGIO)
+    .useValue(new RelogioFixo(AGORA))
+    .compile()
   app = mod.createNestApplication<NestFastifyApplication>(new FastifyAdapter())
   await registrarCookie(app)
   await app.init()
@@ -419,6 +434,8 @@ describe('várias contas por cliente: só o titular vê valores (LGPD A52)', () 
     expect(meta.valorMeta).toBeNull()
     expect(meta.ultimasSemanas.every((s) => s.valor === null)).toBe(true)
     expect(meta.avaliacao.percentual).not.toBeNull()
+    const [doTitular] = await lerPortal(USUARIO('titularx'))
+    expect(meta.avaliacao.percentual).toBe(doTitular!.metas.find((m) => m.titulo === 'Faturar no mês 3D')!.avaliacao.percentual)
   })
 
   it('o titular vê o próprio dinheiro', async () => {
