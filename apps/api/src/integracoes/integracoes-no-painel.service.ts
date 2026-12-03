@@ -610,9 +610,10 @@ export class IntegracoesNoPainelService {
         municipio: string | null
         uf: string | null
         razao_social: string | null
+        consultas_proximas: number | null
         testado_em: Date
       }>(
-        `SELECT c.tipo, c.externo_id::text AS id, c.nome, c.municipio, c.uf, c.razao_social, c.testado_em
+        `SELECT c.tipo, c.externo_id::text AS id, c.nome, c.municipio, c.uf, c.razao_social, c.consultas_proximas, c.testado_em
            FROM ${INSTANTANEO_VALIDO}
           ORDER BY c.tipo, c.externo_id`,
       )
@@ -639,7 +640,9 @@ export class IntegracoesNoPainelService {
           tomadaPor: tomadas.get(u.id) ?? null,
           indisponivel: tomadas.has(u.id),
         })),
-        setores: r.rows.filter((x) => x.tipo === 'setor').map((s) => ({ id: s.id, nome: s.nome })),
+        setores: r.rows
+          .filter((x) => x.tipo === 'setor')
+          .map((s) => ({ id: s.id, nome: s.nome, consultasProximas: s.consultas_proximas })),
       }
     })
   }

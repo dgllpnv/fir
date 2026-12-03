@@ -7,14 +7,23 @@ import type {
   EscolhaMarcadaComoErrada,
   IntegracaoNoPainel,
 } from '@fir/contracts'
-import { diaCivil } from '@fir/domain'
+import { diaCivil, motivoDaSugestao } from '@fir/domain'
 import { useEffect, useState } from 'react'
 import { Carregando } from '@/components/estados'
 import { Dica } from '@/components/dica'
 import { chamar, ErroDaApi } from '@/lib/api'
 import type { Estado } from '@/lib/dados'
 import { quandoNaClinica } from '../../../atividades/rotulos'
-import { corpoDaEscolha, ehTroca, opcaoDaUnidade, setorNoLugarDoVazio, setorSemConsultas, setorSugerido } from './escolha'
+import {
+  consultasDoSetor,
+  corpoDaEscolha,
+  ehTroca,
+  opcaoDaUnidade,
+  rotuloDoSetor,
+  setorNoLugarDoVazio,
+  setorSemConsultas,
+  setorSugerido,
+} from './escolha'
 
 /**
  * Os passos 4, 5 e 6 da tela de Integrações (spec
@@ -154,7 +163,8 @@ function FormularioDaEscolha({
   const trocaDeUnidade =
     troca && d.escolha?.unidade != null && unidade !== null && d.escolha.unidade.id !== unidade.id
   const sugestaoAtiva = setorFoiSugerido && setor !== null
-  const nomeDoSetor = catalogo.setores.find((s) => s.id === setor)?.nome ?? null
+  const setorEscolhido = catalogo.setores.find((s) => s.id === setor) ?? null
+  const nomeDoSetor = setorEscolhido?.nome ?? null
 
   function marcarUnidade(id: string) {
     setUnidadeId(id)
@@ -236,19 +246,31 @@ function FormularioDaEscolha({
           <option value="">Nenhum (a agenda não liga)</option>
           {catalogo.setores.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.id === setorVazioId ? `${s.nome} (vazio nas últimas leituras)` : s.nome}
+              {rotuloDoSetor(s, setorVazioId)}
             </option>
           ))}
         </select>
         {trocaDoVazio && noLugarDoVazio !== null ? (
           <small>
-            O setor ligado não trouxe nenhuma consulta. Sugerimos <b>{noLugarDoVazio.nome}</b>, o outro setor
-            desta conta do MedX. Confira e grave.
+            O setor ligado não trouxe nenhuma consulta. Sugerimos <b>{noLugarDoVazio.nome}</b>
+            {consultasDoSetor(noLugarDoVazio) === '' ? ', o outro setor desta conta do MedX' : `, com ${consultasDoSetor(noLugarDoVazio)}`}.
+            Confira e grave.
           </small>
         ) : sugestaoAtiva ? (
           <small>
-            Achamos o setor <b>{nomeDoSetor}</b> pelo nome da clínica do MedX. Confira no MedX se as
-            consultas desta clínica são marcadas nele: um setor com o nome certo pode estar vazio.
+            {unidade !== null && setorEscolhido !== null && motivoDaSugestao(unidade.nome, setorEscolhido) === 'consultas' ? (
+              <>
+                Sugerimos <b>{nomeDoSetor}</b>: é o único setor desta conta do MedX com consultas
+                {(setorEscolhido === null ? '' : consultasDoSetor(setorEscolhido)) === '' ? '' : ` (${(setorEscolhido === null ? '' : consultasDoSetor(setorEscolhido))})`}. Confira se é desta clínica.
+              </>
+            ) : (
+              <>
+                Achamos o setor <b>{nomeDoSetor}</b> pelo nome da clínica do MedX
+                {(setorEscolhido === null ? '' : consultasDoSetor(setorEscolhido)) === ''
+                  ? '. Confira no MedX se as consultas desta clínica são marcadas nele: um setor com o nome certo pode estar vazio.'
+                  : `, com ${(setorEscolhido === null ? '' : consultasDoSetor(setorEscolhido))}. Confira e grave.`}
+              </>
+            )}
           </small>
         ) : unidade !== null && setor === null ? (
           <small>

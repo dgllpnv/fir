@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { idDoMedx, nomeSeguro } from './borda-do-medx'
+import { idDoMedx, nomeSeguro, relogioDoMedx } from './borda-do-medx'
 import { ErroDoMedx } from './erros'
 import type { Pedido, Transporte } from './transporte'
 
@@ -87,6 +87,9 @@ export type UnidadeDoCatalogo = {
   readonly impressao: string
 }
 export type SetorDoCatalogo = { readonly id: string; readonly nome: string }
+
+// Para CONTAR: os itens não são lidos, só contados (minimização, B.0).
+const PaginaParaContar = z.object({ items: z.array(z.unknown()).max(1000).nullable().optional(), page: Pagina })
 
 const idSeguro = (n: number): string => {
   const id = idDoMedx(n)
@@ -285,6 +288,33 @@ export class LeitorDoMedx {
       { maximoDePaginas: MAXIMO_DE_PAGINAS_DO_CATALOGO },
     )
     return [...porId.values()]
+  }
+
+  /**
+   * QUANTAS consultas o setor tem em `[de, ate)`, até `teto` (ADR
+   * `2026-12-03-contar-consultas-por-setor-no-teste`). Só o número sai daqui:
+   * cada item é aceito como `unknown` e descartado na contagem, sem ler campo
+   * nenhum — paciente, horário e status nunca são interpretados nem guardados.
+   * Para de pedir páginas ao chegar no teto.
+   */
+  async contarConsultas(s: Sessao, setorId: string, de: Date, ate: Date, teto: number): Promise<number> {
+    const query = { Inicio: relogioDoMedx(de), Fim: relogioDoMedx(ate), SetorId: setorId, Limit: '100' }
+    const vistos = new Set<string>()
+    let cursor: string | undefined
+    let n = 0
+    for (let pagina = 0; pagina < Math.max(1, Math.ceil(teto / 100)); pagina++) {
+      const p = this.ler(
+        PaginaParaContar,
+        await this.get(s, '/agenda/agendamentos/detalhes', cursor === undefined ? query : { ...query, Cursor: cursor }),
+      )
+      n += p.items?.length ?? 0
+      if (n >= teto || !p.page.hasMore) break
+      const proximo = p.page.nextCursor
+      if (proximo === null || proximo === undefined || proximo === '' || vistos.has(proximo)) throw new ErroDoMedx('contrato')
+      vistos.add(proximo)
+      cursor = proximo
+    }
+    return Math.min(n, teto)
   }
 
   /** Um recurso só (`GET`), validado. 404 lança `ErroDoMedx('nao_encontrado')`. */

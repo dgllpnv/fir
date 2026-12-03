@@ -1,7 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { normalizarNome } from './semelhanca'
-import { sugerirSetor } from './sugestao-de-setor'
+import { motivoDaSugestao, sugerirSetor } from './sugestao-de-setor'
 
 const setor = (id: string, nome: string) => ({ id, nome })
 
@@ -89,5 +89,25 @@ describe('sugerirSetor — propriedades', () => {
         expect(sugerirSetor(u, [...ss, setor('dup', s.nome.toUpperCase())])).toBeNull()
       }),
     )
+  })
+})
+
+describe('sugerirSetor com a contagem do teste (03/12/2026)', () => {
+  const s = (id: string, nome: string, consultasProximas: number | null) => ({ id, nome, consultasProximas })
+  it('o nome certo num setor vazio não é sugerido; o único com consultas é (o caso do Dr. Alyson)', () => {
+    const setores = [s('-501', 'FILIAL - SCC', 0), s('1', 'Clínica', 200)]
+    expect(sugerirSetor('SCC', setores)?.id).toBe('1')
+    expect(motivoDaSugestao('SCC', setores[1]!)).toBe('consultas')
+  })
+  it('pelo nome continua valendo quando o setor tem consultas, ou não foi contado', () => {
+    expect(sugerirSetor('Centro', [s('1', 'Clínica', 200), s('2', 'Centro', 3)])?.id).toBe('2')
+    expect(sugerirSetor('Centro', [s('1', 'Clínica', null), s('2', 'Centro', null)])?.id).toBe('2')
+    expect(motivoDaSugestao('Centro', { nome: 'Centro' })).toBe('nome')
+  })
+  it('dois setores com consultas e nenhum pelo nome: não adivinha', () => {
+    expect(sugerirSetor('Norte', [s('1', 'Clínica', 5), s('2', 'Estética', 9)])).toBeNull()
+  })
+  it('nome da unidade vazio: só a contagem decide', () => {
+    expect(sugerirSetor('', [s('1', 'Clínica', 5), s('2', 'Estética', 0)])?.id).toBe('1')
   })
 })

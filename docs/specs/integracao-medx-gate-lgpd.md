@@ -97,6 +97,8 @@ Teste: forçar um erro do MedX com nome no corpo e verificar que o nome não apa
 
 **A4 — O que o superadmin vê.** Pode ver o nome do usuário do MedX, o escopo, as unidades, as contagens e o erro do catálogo. **Testar conexão chama só `/agenda/usuario-atual`**: nunca lê agendamento nem contato, nem como amostra. Ver os cartões gerados continua passando pela sessão de suporte da D-13, com trilha de operador. Isso fica escrito no A.7 para ninguém criar uma "prévia da agenda" no painel.
 
+> **Atualizado em 2026-12-03** (ADR `2026-12-03-contar-consultas-por-setor-no-teste`): o teste passa a **contar** as consultas de cada setor nos 14 dias seguintes, para sugerir o setor certo. Só o número sai do leitor, até 200; nenhum campo do agendamento é interpretado, guardado ou mostrado. Continua proibida a "prévia da agenda".
+
 **A5 — A sincronização não sobrescreve o cadastro.** Paciente existente: o nome e o telefone do MedX **nunca substituem** os da FIR (regra 27). Se divergirem, no máximo marca `conferir_cadastro`. Escrever isso no B.4.
 
 **A6 — Base legal escrita no spec.** Incluir a seção "Papéis e base legal" deste parecer, com a ressalva sobre o uso comercial do Recontatar, que depende do DPA.

@@ -28,6 +28,9 @@ let medx: {
   setores: unknown[]
   catalogo: unknown
   falha?: ErroDoMedx
+  /** Consultas por setor (id do setor → quantas); setor ausente: zero. */
+  consultas?: Record<string, number>
+  falhaNaContagem?: ErroDoMedx
 }
 const pedidos: Pedido[] = []
 const transporte: Transporte = async (p) => {
@@ -40,6 +43,18 @@ const transporte: Transporte = async (p) => {
   if (p.caminho === '/agenda/catalogos') {
     if (medx.catalogo instanceof ErroDoMedx) throw medx.catalogo
     return JSON.stringify(medx.catalogo)
+  }
+  if (p.caminho === '/agenda/agendamentos/detalhes') {
+    if (medx.falhaNaContagem) throw medx.falhaNaContagem
+    // Itens com paciente de verdade no formato: a contagem não pode guardar nada deles.
+    const total = medx.consultas?.[String(p.query?.['SetorId'])] ?? 0
+    const pagina = Number((p.query?.['Cursor'] ?? 'p0').slice(1))
+    const fatia = Math.max(0, Math.min(100, total - pagina * 100))
+    const hasMore = (pagina + 1) * 100 < total
+    return JSON.stringify({
+      items: Array.from({ length: fatia }, (_, i) => ({ id: pagina * 100 + i, paciente: { id: 7, nome: 'Paciente Sigilosa' }, inicio: '2026-12-04T09:00:00' })),
+      page: { limit: 100, hasMore, nextCursor: hasMore ? `p${pagina + 1}` : null },
+    })
   }
   throw new Error(`rota inesperada ${p.caminho}`)
 }
@@ -133,6 +148,8 @@ describe('Testar conexão, no worker', () => {
       '/financas/unidades',
       '/agenda/setores',
       '/agenda/catalogos',
+      // A contagem do setor (ADR 2026-12-03): só o número sai daqui.
+      '/agenda/agendamentos/detalhes',
     ])
     expect(pedidos[0]?.corpo).toEqual({ integrationToken: CHAVE })
   })
@@ -157,6 +174,37 @@ describe('Testar conexão, no worker', () => {
     await c.migrate.query(`UPDATE integracoes_da_clinica SET verificacao_pedida_em = now() WHERE clinica_id = $1`, [clinica])
     expect(await executor().executar(clinica)).toBe('ok')
     expect(await cancelados()).toEqual([3])
+  })
+
+  it('conta as consultas de cada setor, só o número e até 200; nada do agendamento é guardado (ADR 2026-12-03)', async () => {
+    await gravarChave(clinica)
+    const [vazio, cheio, pouco] = [uid(), uid(), uid()]
+    medx.setores = [{ id: vazio, nome: 'FILIAL - SCC' }, { id: cheio, nome: 'Clínica' }, { id: pouco, nome: 'Estética' }]
+    medx.consultas = { [cheio]: 505, [pouco]: 7 }
+    expect(await executor().executar(clinica)).toBe('ok')
+    const r = await c.migrate.query(
+      `SELECT externo_id::text AS id, consultas_proximas AS n FROM catalogo_do_teste WHERE clinica_id = $1 AND tipo = 'setor' ORDER BY nome`,
+      [clinica],
+    )
+    expect(r.rows).toEqual([
+      { id: String(cheio), n: 200 },
+      { id: String(pouco), n: 7 },
+      { id: String(vazio), n: 0 },
+    ])
+    // O setor cheio parou no teto: 2 páginas, não 6.
+    const doCheio = pedidos.filter((p) => p.caminho === '/agenda/agendamentos/detalhes' && p.query?.['SetorId'] === String(cheio))
+    expect(doCheio).toHaveLength(2)
+    expect(pedidos.filter((p) => p.caminho === '/agenda/agendamentos/detalhes').every((p) => p.query?.['IncluirContato'] === undefined)).toBe(true)
+    const tudo = JSON.stringify((await c.migrate.query('SELECT * FROM catalogo_do_teste WHERE clinica_id = $1', [clinica])).rows)
+    expect(tudo).not.toContain('Sigilosa')
+  })
+
+  it('a contagem falhou (limite do MedX): a conexão segue verde, e os setores ficam sem contagem', async () => {
+    await gravarChave(clinica)
+    medx.falhaNaContagem = new ErroDoMedx('limite')
+    expect(await executor().executar(clinica)).toBe('ok')
+    const r = await c.migrate.query(`SELECT consultas_proximas AS n FROM catalogo_do_teste WHERE clinica_id = $1 AND tipo = 'setor'`, [clinica])
+    expect(r.rows).toEqual([{ n: null }])
   })
 
   it('o catálogo falhou: a conexão segue verde e o catálogo anterior fica', async () => {

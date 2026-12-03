@@ -244,7 +244,13 @@ export const CatalogoDoMedxNoPainel = z
         })
         .strict(),
     ),
-    setores: z.array(z.object({ id: IdDoMedx, nome: z.string() }).strict()),
+    /**
+     * `consultasProximas`: quantas consultas o setor tem nos 14 dias depois do
+     * teste, até 200 (200 = "200 ou mais"); `null` quando não foi contado.
+     */
+    setores: z.array(
+      z.object({ id: IdDoMedx, nome: z.string(), consultasProximas: z.number().int().min(0).max(200).nullable() }).strict(),
+    ),
   })
   .strict()
 export type CatalogoDoMedxNoPainel = z.infer<typeof CatalogoDoMedxNoPainel>

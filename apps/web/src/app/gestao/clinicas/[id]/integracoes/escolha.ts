@@ -246,8 +246,8 @@ export function estadoDaIntegracao(d: IntegracaoNoPainel): LinhaDeEstado[] {
 
 /**
  * O setor a pré-selecionar no passo 5 quando o setor ligado está VAZIO
- * (`setorSemConsultas`): o único outro setor da conta, se for só um. Com
- * mais de um, a FIR não adivinha (não lê os outros setores): nenhum.
+ * (`setorSemConsultas`): o único outro setor da conta; com mais de um, o
+ * único outro que o teste contou com consultas. Fora isso, nenhum.
  */
 export function setorNoLugarDoVazio(
   catalogo: CatalogoDoMedxNoPainel,
@@ -255,5 +255,21 @@ export function setorNoLugarDoVazio(
 ): SetorDoCatalogo | null {
   if (setorVazioId === null) return null
   const outros = catalogo.setores.filter((s) => s.id !== setorVazioId)
-  return outros.length === 1 ? outros[0]! : null
+  if (outros.length === 1) return outros[0]!
+  const comConsultas = outros.filter((s) => (s.consultasProximas ?? 0) > 0)
+  return comConsultas.length === 1 ? comConsultas[0]! : null
+}
+
+/** "200 ou mais consultas", "1 consulta", "nenhuma consulta", nos próximos 14 dias; vazio quando não contado. */
+export function consultasDoSetor(s: SetorDoCatalogo): string {
+  const n = s.consultasProximas
+  if (n === null) return ''
+  const quantas = n === 0 ? 'nenhuma consulta' : n >= 200 ? '200 ou mais consultas' : n === 1 ? '1 consulta' : `${n} consultas`
+  return `${quantas} nos próximos 14 dias`
+}
+
+/** O texto da opção do setor no passo 5: o nome, a contagem do teste e a marca de vazio. */
+export function rotuloDoSetor(s: SetorDoCatalogo, setorVazioId: string | null): string {
+  const partes = [consultasDoSetor(s), s.id === setorVazioId ? 'vazio nas últimas leituras' : ''].filter((x) => x !== '')
+  return partes.length === 0 ? s.nome : `${s.nome} (${partes.join('; ')})`
 }

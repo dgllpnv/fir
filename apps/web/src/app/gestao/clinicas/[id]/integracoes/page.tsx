@@ -608,8 +608,8 @@ function Conexao({ clinica, d, enviar, catalogo }: Passo & { catalogo: CatalogoD
         </dl>
       )}
       <p className="nota">
-        O teste lê só o usuário, as permissões, as clínicas e os setores do MedX. Nunca agenda nem
-        paciente. Das clínicas que a chave alcança, só a escolhida no passo 4 conta como esta clínica.
+        O teste lê o usuário, as permissões, as clínicas e os setores do MedX, e conta quantas
+        consultas cada setor tem nos próximos 14 dias. Só o número: nenhum paciente é guardado. Das clínicas que a chave alcança, só a escolhida no passo 4 conta como esta clínica.
       </p>
       <p role="alert" aria-live="polite" className="erro-do-painel">
         {erro}

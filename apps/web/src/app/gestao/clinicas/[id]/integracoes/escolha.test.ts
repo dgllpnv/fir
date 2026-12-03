@@ -20,6 +20,7 @@ import {
   estadoDaIntegracao,
   setorSemConsultas,
   setorNoLugarDoVazio,
+  rotuloDoSetor,
 } from './escolha'
 
 const unidade = (o: Partial<CatalogoDoMedxNoPainel['unidades'][number]> & { id: string; nome: string }) => ({
@@ -40,10 +41,10 @@ const catalogo: CatalogoDoMedxNoPainel = {
     unidade({ id: '-5', nome: 'Litoral' }),
   ],
   setores: [
-    { id: '10', nome: 'Agenda Centro' },
-    { id: '11', nome: 'Recepção Litoral manhã' },
-    { id: '12', nome: 'Recepção Litoral tarde' },
-    { id: '13', nome: 'Telemedicina' },
+    { id: '10', nome: 'Agenda Centro', consultasProximas: null },
+    { id: '11', nome: 'Recepção Litoral manhã', consultasProximas: null },
+    { id: '12', nome: 'Recepção Litoral tarde', consultasProximas: null },
+    { id: '13', nome: 'Telemedicina', consultasProximas: null },
   ],
 }
 
@@ -321,12 +322,30 @@ describe('a linha de estado e o setor sem consultas (02/12/2026)', () => {
 })
 
 describe('o setor no lugar do vazio', () => {
-  const dois = { ...catalogo, setores: [{ id: '-501', nome: 'FILIAL - SCC' }, { id: '1', nome: 'Clínica' }] }
+  const dois = { ...catalogo, setores: [{ id: '-501', nome: 'FILIAL - SCC', consultasProximas: null }, { id: '1', nome: 'Clínica', consultasProximas: null }] }
   it('a conta tem só um outro setor: ele é a sugestão', () => {
-    expect(setorNoLugarDoVazio(dois, '-501')).toEqual({ id: '1', nome: 'Clínica' })
+    expect(setorNoLugarDoVazio(dois, '-501')).toEqual({ id: '1', nome: 'Clínica', consultasProximas: null })
   })
   it('mais de um outro, ou setor nenhum vazio: a FIR não adivinha', () => {
     expect(setorNoLugarDoVazio(catalogo, '10')).toBeNull()
     expect(setorNoLugarDoVazio(dois, null)).toBeNull()
+  })
+})
+
+describe('a contagem de consultas por setor (03/12/2026)', () => {
+  const contado = (id: string, nome: string, consultasProximas: number | null) => ({ id, nome, consultasProximas })
+  it('com mais de um outro setor, sugere o único que tem consultas', () => {
+    const c = { ...catalogo, setores: [contado('-501', 'FILIAL - SCC', 0), contado('1', 'Clínica', 200), contado('2', 'Telemedicina', 0)] }
+    expect(setorNoLugarDoVazio(c, '-501')?.nome).toBe('Clínica')
+    const dois = { ...c, setores: [...c.setores, contado('3', 'Estética', 12)] }
+    expect(setorNoLugarDoVazio(dois, '-501')).toBeNull()
+  })
+  it('a opção do setor diz quantas consultas ele tem e se está vazio', () => {
+    expect(rotuloDoSetor(contado('1', 'Clínica', 200), null)).toBe('Clínica (200 ou mais consultas nos próximos 14 dias)')
+    expect(rotuloDoSetor(contado('-501', 'FILIAL - SCC', 0), '-501')).toBe(
+      'FILIAL - SCC (nenhuma consulta nos próximos 14 dias; vazio nas últimas leituras)',
+    )
+    expect(rotuloDoSetor(contado('2', 'Telemedicina', 1), null)).toBe('Telemedicina (1 consulta nos próximos 14 dias)')
+    expect(rotuloDoSetor(contado('3', 'Estética', null), null)).toBe('Estética')
   })
 })

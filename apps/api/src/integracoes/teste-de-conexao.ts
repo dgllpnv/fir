@@ -23,8 +23,11 @@ import { MENSAGENS_DA_CONTA_DO_MEDX } from './medx/mensagens-da-conta'
  *
  * Abre a chave (só o worker tem a privada), troca por um token e chama
  * **só** `usuario-atual`, `financas/unidades`, `agenda/setores` e, com tudo
- * verde, `agenda/catalogos` (os nomes dos status, B.8) — nunca agendamento
- * nem contato, nem como amostra.
+ * verde, `agenda/catalogos` (os nomes dos status, B.8). Nunca contato.
+ *
+ * E CONTA as consultas de cada setor nos próximos 14 dias (ADR
+ * `2026-12-03-contar-consultas-por-setor-no-teste`), para a tela sugerir o
+ * setor que tem agenda: só o número, até 200, nunca um campo do agendamento.
  *
  * Com o verde, numa transação só, e só se a chave ainda for a mesma:
  *  1. resolve a CONTA do MedX pelas impressões das unidades e pela chave
@@ -72,7 +75,14 @@ type Verde = {
   setores: SetorDoCatalogo[]
   /** `null`: o catálogo de status não veio; fica o que já estava guardado. */
   catalogo: StatusDoCatalogo[] | null
+  /** Consultas por setor (id → número, até o teto). Setor fora do mapa: não contado. */
+  consultas: ReadonlyMap<string, number>
 }
+
+/** A janela da contagem por setor, o teto por setor e quantos setores, no máximo, são contados. */
+export const DIAS_DA_CONTAGEM = 14
+export const TETO_DA_CONTAGEM = 200
+export const MAXIMO_DE_SETORES_CONTADOS = 20
 type Recusa = { tipo: 'recusada'; erro: string; escopos: string[]; unidades: number; nome: string | null }
 type Verificacao = Verde | Recusa
 
@@ -151,6 +161,7 @@ export class TesteDeConexao {
     private readonly leitor: LeitorDoMedx,
     private readonly impressoes: ImpressoesDeIntegracoes,
     private readonly limites: LimitesDoTeste = limitesDoTestePorConta(),
+    private readonly agora: () => Date = () => new Date(),
   ) {}
 
   async executar(clinicaId: ClinicaId): Promise<ResultadoDoTeste> {
@@ -244,6 +255,7 @@ export class TesteDeConexao {
         unidades,
         setores,
         catalogo: await this.catalogo(clinicaId, s),
+        consultas: await this.contarPorSetor(clinicaId, s, setores),
       }
     } catch (e) {
       this.leitor.esquecer(clinicaId)
@@ -272,6 +284,31 @@ export class TesteDeConexao {
       console.warn(`[integracoes] clínica ${clinicaId}: o catálogo de status não veio (${codigo})`)
       return null
     }
+  }
+
+  /**
+   * Quantas consultas cada setor tem nos próximos dias. Não derruba o teste:
+   * qualquer falha (o limite do MedX, inclusive) para a contagem ali, e os
+   * setores que faltam ficam "não contados" — a tela só não sugere por eles.
+   */
+  private async contarPorSetor(clinicaId: string, s: Sessao, setores: readonly SetorDoCatalogo[]): Promise<Map<string, number>> {
+    const r = new Map<string, number>()
+    if (setores.length > MAXIMO_DE_SETORES_CONTADOS) {
+      console.log(`[integracoes] clínica ${clinicaId}: ${setores.length} setores; a contagem de consultas fica de fora`)
+      return r
+    }
+    const de = this.agora()
+    const ate = new Date(de.getTime() + DIAS_DA_CONTAGEM * 86_400_000)
+    for (const x of setores) {
+      try {
+        r.set(x.id, await this.leitor.contarConsultas(s, x.id, de, ate, TETO_DA_CONTAGEM))
+      } catch (e) {
+        const codigo = e instanceof ErroDoMedx ? e.codigo : 'contrato'
+        console.warn(`[integracoes] clínica ${clinicaId}: a contagem de consultas por setor parou (${codigo})`)
+        break
+      }
+    }
+    return r
   }
 
   /** O limite não é veredito sobre a chave: a verificação e as ligações ficam; só o pedido é respondido. */
@@ -436,10 +473,11 @@ export class TesteDeConexao {
       await c.query('DELETE FROM catalogo_do_teste')
       await c.query(
         `INSERT INTO catalogo_do_teste
-           (clinica_id, provedor, tipo, externo_id, nome, municipio, uf, razao_social, impressao_da_unidade, impressao_da_chave)
-         SELECT $1, $2, x.tipo, x.id::bigint, x.nome, x.municipio, x.uf, x.razao_social, x.impressao, $3
+           (clinica_id, provedor, tipo, externo_id, nome, municipio, uf, razao_social, impressao_da_unidade, impressao_da_chave,
+            consultas_proximas)
+         SELECT $1, $2, x.tipo, x.id::bigint, x.nome, x.municipio, x.uf, x.razao_social, x.impressao, $3, x.consultas
            FROM jsonb_to_recordset($4::jsonb)
-             AS x(tipo text, id text, nome text, municipio text, uf text, razao_social text, impressao text)`,
+             AS x(tipo text, id text, nome text, municipio text, uf text, razao_social text, impressao text, consultas int)`,
         [
           clinicaId,
           PROVEDOR,
@@ -454,7 +492,7 @@ export class TesteDeConexao {
               razao_social: u.razaoSocial,
               impressao: u.impressao,
             })),
-            ...v.setores.map((s) => ({ tipo: 'setor', id: s.id, nome: s.nome })),
+            ...v.setores.map((s) => ({ tipo: 'setor', id: s.id, nome: s.nome, consultas: v.consultas.get(s.id) ?? null })),
           ]),
         ],
       )
