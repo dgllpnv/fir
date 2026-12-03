@@ -19,6 +19,7 @@ import {
   setorSugerido,
   estadoDaIntegracao,
   setorSemConsultas,
+  setorNoLugarDoVazio,
 } from './escolha'
 
 const unidade = (o: Partial<CatalogoDoMedxNoPainel['unidades'][number]> & { id: string; nome: string }) => ({
@@ -284,7 +285,8 @@ describe('a linha de estado e o setor sem consultas (02/12/2026)', () => {
 
   it('o caso do Dr. Alyson: ligada, lendo zero, aparece o aviso para conferir o setor no passo 5', () => {
     const linhas = estadoDaIntegracao(ligada({ agenda: agenda([ciclo(0), ciclo(0), ciclo(0), ciclo(0)]) }))
-    expect(linhas[0]).toMatchObject({ tom: 'alerta' })
+    // O botão pede o teste (a lista dos setores vem dele) e leva à escolha.
+    expect(linhas[0]).toMatchObject({ tom: 'alerta', acao: { rotulo: 'Trocar o setor', passo: 4, testar: true } })
     expect(linhas[0]!.texto).toMatch(/Agenda Centro não trouxe nenhuma consulta.*passo 5/)
   })
 
@@ -295,6 +297,7 @@ describe('a linha de estado e o setor sem consultas (02/12/2026)', () => {
       expect.stringMatching(/^Faturamento desligado\. .*passo 6/),
       expect.stringMatching(/passo 8/),
     ])
+    expect(linhas.map((l) => l.acao?.passo)).toEqual([6, 6, 8])
   })
 
   it('lendo: diz quantas consultas vieram; leitura com erro mostra o erro', () => {
@@ -307,8 +310,23 @@ describe('a linha de estado e o setor sem consultas (02/12/2026)', () => {
 
   it('teste recusado vem antes de tudo; só FIR não tem linha', () => {
     expect(estadoDaIntegracao(integracao({ estado: 'recusada', ultimoErro: 'O MedX recusou a chave.' }))).toEqual([
-      { tom: 'mau', texto: 'O último teste de conexão falhou: O MedX recusou a chave. Use Testar conexão de novo.' },
+      {
+        tom: 'mau',
+        texto: 'O último teste de conexão falhou: O MedX recusou a chave. Use Testar conexão de novo.',
+        acao: { rotulo: 'Testar a conexão', passo: 3, testar: true },
+      },
     ])
     expect(estadoDaIntegracao(integracao({ provedor: 'so_fir' }))).toEqual([])
+  })
+})
+
+describe('o setor no lugar do vazio', () => {
+  const dois = { ...catalogo, setores: [{ id: '-501', nome: 'FILIAL - SCC' }, { id: '1', nome: 'Clínica' }] }
+  it('a conta tem só um outro setor: ele é a sugestão', () => {
+    expect(setorNoLugarDoVazio(dois, '-501')).toEqual({ id: '1', nome: 'Clínica' })
+  })
+  it('mais de um outro, ou setor nenhum vazio: a FIR não adivinha', () => {
+    expect(setorNoLugarDoVazio(catalogo, '10')).toBeNull()
+    expect(setorNoLugarDoVazio(dois, null)).toBeNull()
   })
 })

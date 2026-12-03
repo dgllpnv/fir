@@ -167,7 +167,19 @@ export function setorSemConsultas(agenda: IntegracaoNoPainel['agenda']): boolean
   return ultimos.length === LEITURAS_VAZIAS_PARA_ALERTA && ultimos.every((c) => c.resultado === 'ok' && c.agendamentosLidos === 0)
 }
 
-export type LinhaDeEstado = { tom: 'bom' | 'alerta' | 'mau'; texto: string }
+/**
+ * O botão ao lado da frase: leva ao passo (rola até ele) e, quando o passo
+ * precisa da lista do teste (trocar o setor), pede o teste antes.
+ */
+export type AcaoDoEstado = { rotulo: string; passo: number; testar: boolean }
+export type LinhaDeEstado = { tom: 'bom' | 'alerta' | 'mau'; texto: string; acao?: AcaoDoEstado }
+
+/** O passo citado na frase do "o que falta"; o teste, quando é ele que falta. */
+function acaoDoQueFalta(falta: string | null, passoPadrao: number): AcaoDoEstado {
+  if (falta !== null && /Testar conexão/.test(falta)) return { rotulo: 'Testar a conexão', passo: 3, testar: true }
+  const n = Number(/passo (\d)/.exec(falta ?? '')?.[1] ?? passoPadrao)
+  return { rotulo: `Ir para o passo ${n}`, passo: n, testar: false }
+}
 
 /**
  * O estado da integração em frases, no topo da tela: o que está lendo, e, do
@@ -178,13 +190,19 @@ export function estadoDaIntegracao(d: IntegracaoNoPainel): LinhaDeEstado[] {
   if (d.provedor !== 'medx') return []
   if (d.estado === 'pedida') return [{ tom: 'alerta', texto: 'Testando a conexão com o MedX…' }]
   if (d.estado === 'recusada') {
-    return [{ tom: 'mau', texto: `O último teste de conexão falhou: ${(d.ultimoErro || 'veja o passo 3').replace(/\.$/, '')}. Use Testar conexão de novo.` }]
+    return [
+      {
+        tom: 'mau',
+        texto: `O último teste de conexão falhou: ${(d.ultimoErro || 'veja o passo 3').replace(/\.$/, '')}. Use Testar conexão de novo.`,
+        acao: { rotulo: 'Testar a conexão', passo: 3, testar: true },
+      },
+    ]
   }
   const linhas: LinhaDeEstado[] = []
   const setor = d.escolha?.setor?.nome ?? ''
   if (!d.ligadoAgenda) {
     const falta = oQueFaltaParaLigar(d, 'agenda')
-    linhas.push({ tom: 'alerta', texto: `Agenda desligada. ${falta ?? 'Marque Agenda no passo 7 e salve.'}` })
+    linhas.push({ tom: 'alerta', texto: `Agenda desligada. ${falta ?? 'Marque Agenda no passo 7 e salve.'}`, acao: acaoDoQueFalta(falta, 7) })
   } else if (d.agenda !== null && d.agenda.ultimoErro !== '') {
     linhas.push({ tom: 'mau', texto: `A última leitura da agenda falhou: ${d.agenda.ultimoErro}` })
   } else if (setorSemConsultas(d.agenda)) {
@@ -193,6 +211,8 @@ export function estadoDaIntegracao(d: IntegracaoNoPainel): LinhaDeEstado[] {
       texto:
         `O setor ${setor} não trouxe nenhuma consulta nas últimas ${LEITURAS_VAZIAS_PARA_ALERTA} leituras. ` +
         'Confira no MedX em qual setor as consultas desta clínica são marcadas e troque no passo 5.',
+      // A lista dos setores vem do teste (R9): o botão pede o teste e leva à escolha.
+      acao: { rotulo: 'Trocar o setor', passo: 4, testar: true },
     })
   } else {
     const ultimo = d.agenda?.ciclos[0]
@@ -206,7 +226,11 @@ export function estadoDaIntegracao(d: IntegracaoNoPainel): LinhaDeEstado[] {
   }
   if (!d.ligadoFaturamento) {
     const falta = oQueFaltaParaLigar(d, 'faturamento')
-    linhas.push({ tom: 'alerta', texto: `Faturamento desligado. ${falta ?? 'Marque Faturamento no passo 7 e salve.'}` })
+    linhas.push({
+      tom: 'alerta',
+      texto: `Faturamento desligado. ${falta ?? 'Marque Faturamento no passo 7 e salve.'}`,
+      acao: acaoDoQueFalta(falta, 7),
+    })
   } else {
     linhas.push({ tom: 'bom', texto: `Faturamento lendo ${d.escolha?.unidade?.nome ?? ''}.` })
   }
@@ -214,7 +238,22 @@ export function estadoDaIntegracao(d: IntegracaoNoPainel): LinhaDeEstado[] {
     linhas.push({
       tom: 'alerta',
       texto: 'Nenhum status conta como cancelado (passo 8): uma consulta desmarcada no MedX não vira “Desmarcou” na FIR.',
+      acao: { rotulo: 'Ir para o passo 8', passo: 8, testar: false },
     })
   }
   return linhas
+}
+
+/**
+ * O setor a pré-selecionar no passo 5 quando o setor ligado está VAZIO
+ * (`setorSemConsultas`): o único outro setor da conta, se for só um. Com
+ * mais de um, a FIR não adivinha (não lê os outros setores): nenhum.
+ */
+export function setorNoLugarDoVazio(
+  catalogo: CatalogoDoMedxNoPainel,
+  setorVazioId: string | null,
+): SetorDoCatalogo | null {
+  if (setorVazioId === null) return null
+  const outros = catalogo.setores.filter((s) => s.id !== setorVazioId)
+  return outros.length === 1 ? outros[0]! : null
 }

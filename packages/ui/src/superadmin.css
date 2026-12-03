@@ -847,3 +847,9 @@ table.superadmin-lista .data { font-variant-numeric: tabular-nums; white-space: 
 .superadmin-estado > li[data-tom="alerta"] { border-left-color: var(--warn); }
 .superadmin-estado > li[data-tom="mau"] { border-left-color: var(--bad); }
 .superadmin-estado > li > .pill { flex: none; }
+.superadmin-estado > li > span:nth-child(2) { flex: 1; }
+.superadmin-estado > li > .btn { flex: none; align-self: center; }
+@media (max-width: 600px) {
+  .superadmin-estado > li { flex-wrap: wrap; }
+  .superadmin-estado > li > .btn { width: 100%; }
+}

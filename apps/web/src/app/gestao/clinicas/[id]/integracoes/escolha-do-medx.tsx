@@ -7,13 +7,14 @@ import type {
   EscolhaMarcadaComoErrada,
   IntegracaoNoPainel,
 } from '@fir/contracts'
+import { diaCivil } from '@fir/domain'
 import { useEffect, useState } from 'react'
 import { Carregando } from '@/components/estados'
 import { Dica } from '@/components/dica'
 import { chamar, ErroDaApi } from '@/lib/api'
 import type { Estado } from '@/lib/dados'
 import { quandoNaClinica } from '../../../atividades/rotulos'
-import { corpoDaEscolha, ehTroca, opcaoDaUnidade, setorSugerido } from './escolha'
+import { corpoDaEscolha, ehTroca, opcaoDaUnidade, setorNoLugarDoVazio, setorSemConsultas, setorSugerido } from './escolha'
 
 /**
  * Os passos 4, 5 e 6 da tela de Integrações (spec
@@ -25,6 +26,9 @@ import { corpoDaEscolha, ehTroca, opcaoDaUnidade, setorSugerido } from './escolh
  * e depois o setor exigiria um segundo teste no meio. Por isso a sugestão do
  * setor só PRÉ-SELECIONA, e nada é gravado até "Gravar a escolha".
  */
+
+/** O dia de hoje no fuso da clínica (AAAA-MM-DD), só para pré-preencher o campo de data; o servidor confere. */
+const hojeNaClinica = (fuso: string): string => diaCivil(new Date(), fuso)
 
 const mensagem = (x: unknown): string => (x instanceof ErroDaApi ? x.message : 'Sem conexão com o servidor.')
 
@@ -67,7 +71,7 @@ export function EscolhaDoMedx({
 
   return (
     <>
-      <div className="superadmin-secao">
+      <div className="superadmin-secao" id="passo-4">
         <h3>4. Qual clínica do MedX é esta?</h3>
         <Dica
           rotulo="Por que escolher a clínica do MedX"
@@ -102,7 +106,8 @@ export function EscolhaDoMedx({
         ) : null}
       </div>
       {d.estado === 'ok' && temLista ? <FormularioDaEscolha {...p} catalogo={c} aoGravar={setAnterior} /> : null}
-      {anterior === null ? null : (
+      {/* Sem cartão aberto, marcar a anterior como errada não muda nada: a pergunta não aparece. */}
+      {anterior === null || anterior.cartoesAbertos === 0 ? null : (
         <MarcarComoErrada
           base={base}
           clinica={clinica}
@@ -128,11 +133,18 @@ function FormularioDaEscolha({
   catalogo: CatalogoDoMedxNoPainel
   aoGravar: (anterior: EscolhaDoMedxGravada['escolhaAnterior']) => void
 }) {
+  // O setor ligado que não traz consultas (o caso do Dr. Alyson): aparece
+  // marcado na lista e, se a conta tem só um outro setor, ele já vem sugerido.
+  const setorVazioId = setorSemConsultas(d.agenda) ? (d.escolha?.setor?.id ?? null) : null
+  const noLugarDoVazio = setorNoLugarDoVazio(catalogo, setorVazioId)
   const [unidadeId, setUnidadeId] = useState<string | null>(d.escolha?.unidade?.id ?? null)
-  const [setorId, setSetorId] = useState<string>(d.escolha?.setor?.id ?? '')
+  const [setorId, setSetorId] = useState<string>(noLugarDoVazio?.id ?? d.escolha?.setor?.id ?? '')
   const [setorFoiSugerido, setSetorFoiSugerido] = useState(false)
-  const [confirmadaPor, setConfirmadaPor] = useState('')
-  const [confirmadaEm, setConfirmadaEm] = useState('')
+  const [trocaDoVazio, setTrocaDoVazio] = useState(noLugarDoVazio !== null)
+  // A troca pede a confirmação do titular (R7): já vem com o nome dele, da
+  // autorização do passo 6, e com o dia de hoje na clínica. Dá para mudar.
+  const [confirmadaPor, setConfirmadaPor] = useState(d.autorizacaoDoTitular?.titularNome ?? '')
+  const [confirmadaEm, setConfirmadaEm] = useState(() => hojeNaClinica(clinica.fuso))
   const [erro, setErro] = useState('')
   const [enviando, setEnviando] = useState(false)
 
@@ -147,6 +159,7 @@ function FormularioDaEscolha({
   function marcarUnidade(id: string) {
     setUnidadeId(id)
     setErro('')
+    if (trocaDoVazio) return
     // A sugestão só preenche o que a pessoa ainda não escolheu, e nunca grava.
     const s = setorSugerido(catalogo, id)
     if (setorId === '' || setorFoiSugerido) {
@@ -205,7 +218,7 @@ function FormularioDaEscolha({
         )}
       </fieldset>
 
-      <h3>5. Setor da agenda</h3>
+      <h3 id="passo-5">5. Setor da agenda</h3>
       <p className="nota">
         O MedX não separa a agenda por clínica: a FIR lê só o setor escolhido aqui. Escolha o setor
         em que a recepção marca as consultas desta clínica. Sem setor, a agenda não liga.
@@ -217,16 +230,22 @@ function FormularioDaEscolha({
           onChange={(e) => {
             setSetorId(e.target.value)
             setSetorFoiSugerido(false)
+            setTrocaDoVazio(false)
           }}
         >
           <option value="">Nenhum (a agenda não liga)</option>
           {catalogo.setores.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.nome}
+              {s.id === setorVazioId ? `${s.nome} (vazio nas últimas leituras)` : s.nome}
             </option>
           ))}
         </select>
-        {sugestaoAtiva ? (
+        {trocaDoVazio && noLugarDoVazio !== null ? (
+          <small>
+            O setor ligado não trouxe nenhuma consulta. Sugerimos <b>{noLugarDoVazio.nome}</b>, o outro setor
+            desta conta do MedX. Confira e grave.
+          </small>
+        ) : sugestaoAtiva ? (
           <small>
             Achamos o setor <b>{nomeDoSetor}</b> pelo nome da clínica do MedX. Confira no MedX se as
             consultas desta clínica são marcadas nele: um setor com o nome certo pode estar vazio.
@@ -247,6 +266,7 @@ function FormularioDaEscolha({
       {troca ? (
         <div className="superadmin-aviso" role="group" aria-label="Confirmação do titular">
           <b>Trocar a escolha exige a confirmação do titular da conta do MedX.</b>
+          <p className="nota">Confira o nome de quem autorizou a troca e o dia. Já vem preenchido com o titular do passo 6.</p>
           <label className="campo">
             Quem confirmou pelo titular
             <input
@@ -398,7 +418,7 @@ export function AutorizacaoDoTitular({ clinica, d, base, aoMudar, avisar }: Comu
   }
 
   return (
-    <div className="superadmin-secao">
+    <div className="superadmin-secao" id="passo-6">
       <h3>6. Autorização do titular da conta do MedX</h3>
       <Dica
         rotulo="O que a autorização do titular registra"

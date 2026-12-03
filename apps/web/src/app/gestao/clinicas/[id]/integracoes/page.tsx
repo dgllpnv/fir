@@ -20,7 +20,7 @@ import { usePainel } from '../../../contexto'
 import { ErroDoPainel } from '../../../pecas'
 import { Dossie, NavDaClinica } from '../dossie'
 import { AlertasDoMedxNoTopo, EscolhasAnteriores } from './alertas-e-anteriores'
-import { avisoDeRevogacao, estadoDaIntegracao, oQueFaltaParaLigar, podeTrocarChaveDaConta } from './escolha'
+import { type AcaoDoEstado, avisoDeRevogacao, estadoDaIntegracao, oQueFaltaParaLigar, podeTrocarChaveDaConta } from './escolha'
 import { AutorizacaoDoTitular, EscolhaDoMedx } from './escolha-do-medx'
 
 /**
@@ -85,14 +85,16 @@ export default function IntegracoesDaClinica() {
     ultimaMarcaDosAlertas.current = marcaDosAlertas
   }, [marcaDosAlertas, comMedx, recarregarAlertas, recarregarAnteriores])
 
-  // Enquanto o worker não responde, pergunta de novo. Para sozinho em 2 min:
-  // um worker parado não pode virar uma tela que consulta para sempre.
+  // Enquanto o worker não responde, pergunta de novo. Para sozinho em 5 min:
+  // um worker parado não pode virar uma tela que consulta para sempre. Eram 2
+  // min; com o ritmo das chamadas ao MedX, uma rodada grande em curso (~3 min)
+  // faz o teste esperar a vez dele (o worker roda um job por vez).
   useEffect(() => {
     if (estado !== 'pedida') return
     let vezes = 0
     const t = setInterval(() => {
       vezes += 1
-      if (vezes > 40) {
+      if (vezes > 100) {
         clearInterval(t)
         return
       }
@@ -146,7 +148,7 @@ export default function IntegracoesDaClinica() {
             querMedx={querMedx}
             aoEscolher={setQuerMedx}
           />
-          {d.provedor === 'medx' ? <EstadoEmFrases d={d} /> : null}
+          {d.provedor === 'medx' ? <EstadoEmFrases d={d} enviar={enviar} /> : null}
           {d.provedor === 'medx' ? (
             <AlertasDoMedxNoTopo clinica={clinica} base={base} alertas={alertas} avisar={setRecado} />
           ) : null}
@@ -185,10 +187,36 @@ export default function IntegracoesDaClinica() {
   )
 }
 
-/** O estado da integração em frases, antes dos passos: o que lê, e o que falta e onde. */
-function EstadoEmFrases({ d }: { d: IntegracaoNoPainel }) {
+/**
+ * O estado da integração em frases, antes dos passos: o que lê, e o que falta
+ * e onde. Cada frase que pede algo tem o botão que leva lá — e, quando o passo
+ * precisa da lista do teste (trocar o setor), o botão já pede o teste.
+ */
+function EstadoEmFrases({ d, enviar }: { d: IntegracaoNoPainel; enviar: Enviar }) {
+  const [erro, setErro] = useState('')
+  const [enviando, setEnviando] = useState(false)
   const linhas = estadoDaIntegracao(d)
   if (linhas.length === 0) return null
+
+  const irPara = (passo: number) =>
+    document.getElementById(`passo-${passo}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+
+  async function agir(a: AcaoDoEstado) {
+    setErro('')
+    if (a.testar && d.finalDaChave !== null) {
+      setEnviando(true)
+      try {
+        await enviar('/testar', 'POST', undefined, 'Teste pedido. A lista do MedX aparece em alguns segundos.')
+      } catch (x) {
+        setErro(mensagem(x))
+        return
+      } finally {
+        setEnviando(false)
+      }
+    }
+    irPara(a.passo)
+  }
+
   return (
     <div className="superadmin-secao" role="status" aria-label="Estado da integração">
       <ul className="superadmin-estado">
@@ -196,9 +224,17 @@ function EstadoEmFrases({ d }: { d: IntegracaoNoPainel }) {
           <li key={l.texto} data-tom={l.tom}>
             <span className={`pill ${l.tom}`}>{l.tom === 'bom' ? 'ok' : l.tom === 'mau' ? 'erro' : 'atenção'}</span>
             <span>{l.texto}</span>
+            {l.acao === undefined ? null : (
+              <button type="button" className="btn ghost" disabled={enviando} onClick={() => void agir(l.acao!)}>
+                {enviando && l.acao.testar ? 'Testando…' : l.acao.rotulo}
+              </button>
+            )}
           </li>
         ))}
       </ul>
+      <p role="alert" aria-live="polite" className="erro-do-painel">
+        {erro}
+      </p>
     </div>
   )
 }
@@ -272,7 +308,7 @@ function Termo({ clinica, d, enviar }: Passo) {
   }
 
   return (
-    <div className="superadmin-secao">
+    <div className="superadmin-secao" id="passo-1">
       <h3>1. Termo de autorização</h3>
       {d.termo === null ? (
         <p className="nota">
@@ -400,7 +436,7 @@ function Chave({ clinica, d, enviar }: Passo) {
   }
 
   return (
-    <div className="superadmin-secao">
+    <div className="superadmin-secao" id="passo-2">
       <h3>2. Chave do MedX</h3>
       {d.finalDaChave === null ? (
         <p className="nota">
@@ -526,7 +562,7 @@ function Conexao({ clinica, d, enviar, catalogo }: Passo & { catalogo: CatalogoD
   }
 
   return (
-    <div className="superadmin-secao">
+    <div className="superadmin-secao" id="passo-3">
       <h3>3. Testar conexão</h3>
       <div className="pills">
         <span className={rotulo.classe}>{rotulo.texto}</span>
@@ -641,7 +677,7 @@ function Ligacoes({ clinica, d, enviar }: Passo) {
   }
 
   return (
-    <form className="superadmin-secao" onSubmit={salvar}>
+    <form className="superadmin-secao" id="passo-7" onSubmit={salvar}>
       <h3>7. O que liga</h3>
       <fieldset className="superadmin-campo-radios">
         <legend className="sr-apenas">O que a FIR lê do MedX</legend>
@@ -737,7 +773,7 @@ function StatusDeCancelado({ clinica, d, enviar }: Passo) {
   }
 
   return (
-    <form className="superadmin-secao" onSubmit={salvar}>
+    <form className="superadmin-secao" id="passo-8" onSubmit={salvar}>
       <h3>8. O que conta como cancelado</h3>
       <p className="nota">
         A consulta com um destes status vira “Desmarcou” na jornada e aparece em Recontatar. Sem
