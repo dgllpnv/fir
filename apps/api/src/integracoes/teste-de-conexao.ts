@@ -72,6 +72,12 @@ type Verde = {
   nome: string
   escopos: string[]
   unidades: UnidadeDoCatalogo[]
+  /**
+   * Unidade sem documento: impressão de hoje → a de antes (ADR
+   * `2026-12-03-unidade-sem-documento-do-medx`). Só para a escolha gravada
+   * com a antiga sobreviver; nunca vai ao resolver da conta.
+   */
+  antigas: ReadonlyMap<string, string>
   setores: SetorDoCatalogo[]
   /** `null`: o catálogo de status não veio; fica o que já estava guardado. */
   catalogo: StatusDoCatalogo[] | null
@@ -131,9 +137,11 @@ const escoposSeguros = (xs: readonly string[]) => xs.filter((x) => ESCOPO_SEGURO
 /** A escolha sobrevive ao teste se ele viu a unidade (pela impressão) e o setor (pelo id) escolhidos (R1, R4). */
 function escolhaSobrevive(
   l: { impressao_da_unidade: string | null; setor_id: string | null },
-  v: Pick<Verde, 'unidades' | 'setores'>,
+  v: Pick<Verde, 'unidades' | 'antigas' | 'setores'>,
 ): boolean {
-  const unidadeVista = l.impressao_da_unidade === null || v.unidades.some((u) => u.impressao === l.impressao_da_unidade)
+  const unidadeVista =
+    l.impressao_da_unidade === null ||
+    v.unidades.some((u) => u.impressao === l.impressao_da_unidade || v.antigas.get(u.impressao) === l.impressao_da_unidade)
   const setorVisto = l.setor_id === null || v.setores.some((s) => s.id === l.setor_id)
   return unidadeVista && setorVisto
 }
@@ -234,9 +242,12 @@ export class TesteDeConexao {
       }
       passo = 'unidades'
       // O documento entra só no HMAC da impressão (R1), dentro do leitor.
-      const { unidades, empresas } = await this.leitor.catalogoDeUnidades(s, (id, documento) =>
-        this.impressoes.daUnidade(PROVEDOR, id, documento),
-      )
+      const antigas = new Map<string, string>()
+      const { unidades, empresas } = await this.leitor.catalogoDeUnidades(s, (id, documento) => {
+        const nova = this.impressoes.daUnidade(PROVEDOR, id, documento, u.id)
+        if ((documento ?? '').replace(/\D/g, '') === '') antigas.set(nova, this.impressoes.daUnidadeSemDocumentoAntiga(PROVEDOR, id))
+        return nova
+      })
       if (unidades.length === 0) {
         return { tipo: 'recusada', erro: 'O usuário do MedX não alcança nenhuma unidade.', escopos, unidades: 0, nome: u.nome }
       }
@@ -253,6 +264,7 @@ export class TesteDeConexao {
         nome: u.nome,
         escopos,
         unidades,
+        antigas,
         setores,
         catalogo: await this.catalogo(clinicaId, s),
         consultas: await this.contarPorSetor(clinicaId, s, setores),

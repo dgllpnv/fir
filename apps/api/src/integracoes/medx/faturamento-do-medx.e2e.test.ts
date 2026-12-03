@@ -173,7 +173,7 @@ beforeEach(async () => {
   )
   // A conta, a unidade e a autorização do titular (o que o T2 e o T3 gravam): sem elas, a CHECK não liga.
   await escolherNoMedxParaTeste(c.migrate, c.clinica, { faturamento: true }, undefined, {
-    unidade: { id: String(UNIDADE), impressao: impressoes.daUnidade('medx', String(UNIDADE), DOCUMENTO) },
+    unidade: { id: String(UNIDADE), impressao: impressoes.daUnidade('medx', String(UNIDADE), DOCUMENTO, '0') },
   })
   await releituraFeitaHoje()
 })

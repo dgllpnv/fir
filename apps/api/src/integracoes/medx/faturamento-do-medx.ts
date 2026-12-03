@@ -107,6 +107,8 @@ type Guardado = {
   unidade_externa_id: string | null
   impressao_da_unidade: string | null
   faturamento_escolha_lida: string | null
+  /** O usuário do MedX dono da chave, gravado pelo teste verde. */
+  usuario_externo_id: string | null
   /** O dia mais antigo que a clínica tem gravado, de QUALQUER escolha (NG-3.5). */
   mais_antigo: string | null
   admissivel: boolean | null
@@ -118,7 +120,7 @@ type Guardado = {
  * memória: as linhas do dia são DELA (`id`); a leitura pede e confere a
  * `unidade`; a `impressao` é conferida contra o catálogo antes de ler.
  */
-type Escolha = { id: string; unidade: string; impressao: string }
+type Escolha = { id: string; unidade: string; impressao: string; usuario: string | null }
 
 class FalhaDoFaturamento extends Error {}
 
@@ -143,7 +145,7 @@ export class FaturamentoDoMedx {
       const r = await c.query<Guardado>(
         `SELECT i.segredo_cifrado, i.segredo_versao, i.impressao_da_chave, i.faturamento_releitura_em,
                 i.faturamento_fuso_lido, i.conta_do_medx_id, i.escolha_id, i.unidade_externa_id::text AS unidade_externa_id,
-                i.impressao_da_unidade, i.faturamento_escolha_lida,
+                i.impressao_da_unidade, i.faturamento_escolha_lida, i.usuario_externo_id,
                 (SELECT min(l.dia)::text FROM leituras_de_faturamento_externo l
                   WHERE l.clinica_id = i.clinica_id AND l.provedor = i.provedor) AS mais_antigo,
                 a.admissivel, a.motivo
@@ -173,6 +175,7 @@ export class FaturamentoDoMedx {
       id: guardado.escolha_id,
       unidade: guardado.unidade_externa_id,
       impressao: guardado.impressao_da_unidade,
+      usuario: guardado.usuario_externo_id,
     }
 
     // `lido_em` é o INÍCIO da leitura (A5): quem começou antes não grava por cima.
@@ -276,10 +279,17 @@ export class FaturamentoDoMedx {
     s: Sessao,
     lidoEm: Date,
   ): Promise<'confere' | 'pausou' | 'superada'> {
-    const { unidades } = await this.leitor.catalogoDeUnidades(s, (id, documento) =>
-      this.impressoes.daUnidade(PROVEDOR, id, documento),
-    )
+    // A unidade sem documento leva o usuário do MedX na impressão (ADR
+    // `2026-12-03-unidade-sem-documento-do-medx`); a escolha gravada antes
+    // dela, com a impressão antiga, continua conferindo.
+    const usuario = escolha.usuario ?? (await this.leitor.usuarioAtual(s)).id
+    const antigas = new Set<string>()
+    const { unidades } = await this.leitor.catalogoDeUnidades(s, (id, documento) => {
+      if ((documento ?? '').replace(/\D/g, '') === '') antigas.add(`${id}|${this.impressoes.daUnidadeSemDocumentoAntiga(PROVEDOR, id)}`)
+      return this.impressoes.daUnidade(PROVEDOR, id, documento, usuario)
+    })
     if (unidades.some((u) => u.id === escolha.unidade && u.impressao === escolha.impressao)) return 'confere'
+    if (antigas.has(`${escolha.unidade}|${escolha.impressao}`)) return 'confere'
 
     const pausou = await this.banco.comoIntegracoes(clinicaId, async (c) => {
       if (unidades.length > 0) {

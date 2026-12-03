@@ -237,7 +237,7 @@ afterAll(async () => {
   const contas = await m.query<{ id: string }>(
     `SELECT conta_do_medx_id AS id FROM impressoes_da_conta_do_medx WHERE impressao_da_unidade = ANY($1)
      UNION SELECT id FROM contas_do_medx WHERE impressao_da_chave_vigente = ANY($2)`,
-    [unidadesVistas.map((u) => impressoes.daUnidade('medx', u.id, u.documento)), tokens.map((t) => selo.impressao('medx', t))],
+    [unidadesVistas.map((u) => impressoes.daUnidade('medx', u.id, u.documento, '0')), tokens.map((t) => selo.impressao('medx', t))],
   )
   for (const id of clinicas) await apagarClinicaDeTeste(m, id)
   for (const g of grupos) await m.query('DELETE FROM grupos WHERE id = $1', [g])
@@ -309,9 +309,48 @@ describe('a conta do MedX no teste de conexão (R1, R2)', () => {
     expect(contas).toHaveLength(1)
     const nas = await m.query<{ n: number }>(
       'SELECT count(DISTINCT conta_do_medx_id)::int AS n FROM impressoes_da_conta_do_medx WHERE impressao_da_unidade = ANY($1)',
-      [unidadesVistas.slice(-2).map((u) => impressoes.daUnidade('medx', u.id, u.documento))],
+      [unidadesVistas.slice(-2).map((u) => impressoes.daUnidade('medx', u.id, u.documento, '0'))],
     )
     expect(nas.rows[0]!.n).toBe(1)
+  })
+
+  it('a "Geral" (id 1, sem documento) de duas contas diferentes não junta as contas: cada clínica fica na sua', async () => {
+    // O caso de 03/12/2026: a Clínica Rage caía na conta do Dr. Tadeu, "já está ligada com outra chave".
+    const geral = (): Record<string, unknown> => ({ id: 1, nome: 'Geral', documento: null })
+    const g = await novoGrupo()
+    const [tadeu, rage] = [await novaClinica(), await novaClinica()]
+    await entrar(tadeu, g)
+    await entrar(rage, g)
+    await gravarChave(tadeu, token({ usuario: novoId(), unidades: [geral(), unidade('Juazeiro')], setores: [setor('Clínica')] }))
+    expect(await teste().executar(tadeu)).toBe('ok')
+    await gravarChave(rage, token({ usuario: novoId(), unidades: [geral()], setores: [setor('Clínica')] }))
+    expect(await teste().executar(rage)).toBe('ok')
+    const [x, y] = [await linha(tadeu), await linha(rage)]
+    expect(y).toMatchObject({ verificacao: 'ok', ultimo_erro: '' })
+    expect(y.conta_do_medx_id).not.toBeNull()
+    expect(y.conta_do_medx_id).not.toBe(x.conta_do_medx_id)
+    // E a mesma chave na conta continua dando a mesma conta.
+    expect(await teste().executar(rage)).toBe('ok')
+    expect((await linha(rage)).conta_do_medx_id).toBe(y.conta_do_medx_id)
+  })
+
+  it('a escolha da "Geral" gravada com a impressão antiga sobrevive ao teste, com o mesmo escolha_id', async () => {
+    const a = await novaClinica()
+    await gravarChave(a, token({ usuario: novoId(), unidades: [{ id: 1, nome: 'Geral', documento: null }, unidade('Fortaleza')], setores: [setor('Clínica')] }))
+    expect(await teste().executar(a)).toBe('ok')
+    await autorizar(a)
+    // Como o Dr. Tadeu está em produção: a "Geral" escolhida antes da ADR, com `id | -`.
+    await m.query(
+      `UPDATE integracoes_da_clinica i SET unidade_externa_id = 1, unidade_nome = 'Geral', impressao_da_unidade = $2,
+              setor_id = s.externo_id, setor_nome = s.nome, agenda_ligada = true
+         FROM (SELECT * FROM catalogo_do_teste WHERE clinica_id = $1 AND tipo = 'setor' LIMIT 1) s
+        WHERE i.clinica_id = $1`,
+      [a, impressoes.daUnidadeSemDocumentoAntiga('medx', '1')],
+    )
+    const escolha = (await linha(a)).escolha_id
+    expect(escolha).not.toBeNull()
+    expect(await teste().executar(a)).toBe('ok')
+    expect(await linha(a)).toMatchObject({ escolha_id: escolha, unidade_externa_id: '1', agenda_ligada: true, ultimo_erro: '' })
   })
 
   it('impressões de duas contas: "Conta do MedX ambígua", recusada, e nada se funde', async () => {
@@ -395,7 +434,7 @@ describe('o instantâneo do catálogo (R9, SG-5, LG-4)', () => {
     }
     const doCatalogo = linhas.filter((l) => l.tipo === 'unidade').map((l) => l.impressao_da_unidade)
     expect(new Set(doCatalogo)).toEqual(
-      new Set(conta.unidades.map((u) => impressoes.daUnidade('medx', String(u['id']), String(u['documento'])))),
+      new Set(conta.unidades.map((u) => impressoes.daUnidade('medx', String(u['id']), String(u['documento']), '0'))),
     )
     // Nada de documento na integração nem na trilha, e a sessão da clínica não lê o instantâneo.
     const tudo = await m.query<{ t: string }>(
@@ -449,7 +488,7 @@ describe('a escolha automática (R11.4)', () => {
     expect(l).toMatchObject({
       unidade_externa_id: String(u['id']),
       setor_id: String(conta.setores[0]!['id']),
-      impressao_da_unidade: impressoes.daUnidade('medx', String(u['id']), String(u['documento'])),
+      impressao_da_unidade: impressoes.daUnidade('medx', String(u['id']), String(u['documento']), '0'),
       agenda_ligada: false,
     })
     expect(l.escolha_id).not.toBeNull()
@@ -532,7 +571,7 @@ describe('"Trocar a chave da conta": a chave só se propaga depois do verde na M
     expect(daConta.rows[0]!.n).toBe(2)
     const u = alheia.unidades[0]!
     const vista = await m.query('SELECT 1 FROM impressoes_da_conta_do_medx WHERE impressao_da_unidade = $1', [
-      impressoes.daUnidade('medx', String(u['id']), String(u['documento'])),
+      impressoes.daUnidade('medx', String(u['id']), String(u['documento']), '0'),
     ])
     expect(vista.rowCount).toBe(0)
 

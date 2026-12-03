@@ -178,7 +178,7 @@ const trilha = async (clinica: string, entidade: string) =>
 const lancamentosPedidos = () => pedidos.filter((p) => p.caminho === '/financas/lancamentos')
 
 /** A impressão da unidade como o teste de conexão (e a rodada) a calculam. */
-const impressaoDe = (id: number, documento: string) => impressoes.daUnidade('medx', String(id), documento)
+const impressaoDe = (id: number, documento: string) => impressoes.daUnidade('medx', String(id), documento, '0')
 
 /** Liga o faturamento da clínica na unidade `unidade` da conta da chave `chave`. */
 async function ligar(clinica: ClinicaId, chave: string, unidade: number, documento: string, conta?: string): Promise<string> {
@@ -406,6 +406,30 @@ describe('o documento da unidade mudou no MedX (R4, NG-1-v2)', () => {
     // A outra clínica da conta continua lendo a unidade dela.
     X().lancamentos.set(2, { pagamento: '2026-10-20T10:00:00', valor: '20', unidade: 2 })
     expect(await ler(B)).toMatchObject({ tipo: 'ok', pagamentos: 1 })
+  })
+})
+
+describe('a unidade sem documento (ADR 2026-12-03-unidade-sem-documento-do-medx)', () => {
+  const escolherGeral = (impressao: string) =>
+    cA.migrate.query(
+      `UPDATE integracoes_da_clinica SET unidade_externa_id = 5, impressao_da_unidade = $2, unidade_nome = 'Geral' WHERE clinica_id = $1`,
+      [A, impressao],
+    )
+
+  it('a "Geral" escolhida com a impressão ANTIGA confere: a rodada lê, não pausa, e a escolha fica', async () => {
+    X().unidades.push({ id: 5, documento: '' })
+    await escolherGeral(impressoes.daUnidadeSemDocumentoAntiga('medx', '5'))
+    const escolha = (await integracao(A)).escolha_id
+    X().lancamentos.set(1, { pagamento: '2026-10-20T10:00:00', valor: '10', unidade: 5 })
+    expect(await ler(A)).toMatchObject({ tipo: 'ok', pagamentos: 1 })
+    expect(await integracao(A)).toMatchObject({ escolha_id: escolha, faturamento_ligado: true, faturamento_ultimo_erro: '' })
+  })
+
+  it('a "Geral" escolhida com a impressão de hoje (com o usuário do MedX gravado pelo teste) confere', async () => {
+    X().unidades.push({ id: 5, documento: '' })
+    await escolherGeral(impressoes.daUnidade('medx', '5', null, 'usuario-medx'))
+    X().lancamentos.set(1, { pagamento: '2026-10-20T10:00:00', valor: '10', unidade: 5 })
+    expect(await ler(A)).toMatchObject({ tipo: 'ok', pagamentos: 1 })
   })
 })
 

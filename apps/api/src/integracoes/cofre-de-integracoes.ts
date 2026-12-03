@@ -274,12 +274,31 @@ export class ImpressoesDeIntegracoes {
     return new ImpressoesDeIntegracoes({ pepper: exigido(ambiente, 'FIR_INTEGRACOES_PEPPER', PEPPER_DE_DESENVOLVIMENTO) })
   }
 
-  /** Hex de 64, como `impressoes_da_conta_do_medx.impressao_da_unidade`. */
-  daUnidade(provedor: string, unidadeId: string, documento: string | null): string {
+  /**
+   * Hex de 64, como `impressoes_da_conta_do_medx.impressao_da_unidade`.
+   *
+   * Sem documento, entra o USUÁRIO do MedX dono da chave (ADR
+   * `2026-12-03-unidade-sem-documento-do-medx`). Toda conta do MedX nasce com
+   * a unidade "Geral", id 1 e sem documento: só com `id | -`, a "Geral" de
+   * duas contas diferentes dava a mesma impressão, e a segunda clínica caía na
+   * conta da primeira ("já está ligada com outra chave"). Uma conta tem uma
+   * chave só no FIR (SG-1), logo um usuário só: dentro da conta a impressão
+   * não muda; entre contas, deixa de cruzar.
+   */
+  daUnidade(provedor: string, unidadeId: string, documento: string | null, usuarioId: string): string {
     const digitos = (documento ?? '').replace(/\D/g, '')
     return createHmac('sha256', this.unidade)
-      .update(`${provedor}|${unidadeId}|${digitos === '' ? '-' : digitos}`)
+      .update(`${provedor}|${unidadeId}|${digitos === '' ? `-|u:${usuarioId}` : digitos}`)
       .digest('hex')
+  }
+
+  /**
+   * A impressão de ANTES da ADR acima para a unidade sem documento (`id | -`).
+   * Só para reconhecer a escolha já gravada com ela (o Dr. Tadeu escolheu a
+   * "Geral"); nunca entra no resolver da conta, nem é gravada de novo.
+   */
+  daUnidadeSemDocumentoAntiga(provedor: string, unidadeId: string): string {
+    return createHmac('sha256', this.unidade).update(`${provedor}|${unidadeId}|-`).digest('hex')
   }
 
   /** `h:` + hex, como `posse_de_agendamento_externo.agendamento_hmac`. */

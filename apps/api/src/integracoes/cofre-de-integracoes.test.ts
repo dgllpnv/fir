@@ -130,19 +130,32 @@ describe('impressões da unidade, do agendamento e da supressão (R1, R5, R8)', 
   const imp = new ImpressoesDeIntegracoes({ pepper: PEPPER })
 
   it('a impressão da unidade é hex de 64, estável, e separa id e documento; o documento não aparece', () => {
-    const u = imp.daUnidade('medx', '5', '11.111.111/0001-11')
+    const u = imp.daUnidade('medx', '5', '11.111.111/0001-11', 'u1')
     expect(u).toMatch(/^[0-9a-f]{64}$/)
-    expect(imp.daUnidade('medx', '5', '11111111000111')).toBe(u)
+    expect(imp.daUnidade('medx', '5', '11111111000111', 'u1')).toBe(u)
     expect(u).not.toContain('11111111000111')
     const outras = [
-      imp.daUnidade('medx', '6', '11.111.111/0001-11'),
-      imp.daUnidade('medx', '5', '22.222.222/0001-22'),
-      imp.daUnidade('medx', '5', null),
+      imp.daUnidade('medx', '6', '11.111.111/0001-11', 'u1'),
+      imp.daUnidade('medx', '5', '22.222.222/0001-22', 'u1'),
+      imp.daUnidade('medx', '5', null, 'u1'),
     ]
     expect(new Set([u, ...outras]).size).toBe(4)
     // Sem documento: o id com a marca, igual para nulo, vazio e só pontuação.
-    expect(imp.daUnidade('medx', '5', null)).toBe(imp.daUnidade('medx', '5', ' '))
-    expect(imp.daUnidade('medx', '5', '')).toBe(imp.daUnidade('medx', '5', '.-/'))
+    expect(imp.daUnidade('medx', '5', null, 'u1')).toBe(imp.daUnidade('medx', '5', ' ', 'u1'))
+    expect(imp.daUnidade('medx', '5', '', 'u1')).toBe(imp.daUnidade('medx', '5', '.-/', 'u1'))
+  })
+
+  it('unidade sem documento: a "Geral" de duas contas do MedX (usuários diferentes) nunca dá a mesma impressão', () => {
+    // A Clínica Rage caía na conta do Dr. Tadeu: as duas têm a "Geral", id 1, sem documento (03/12/2026).
+    expect(imp.daUnidade('medx', '1', null, '-1796075993')).not.toBe(imp.daUnidade('medx', '1', null, '-55'))
+    // Dentro da conta (uma chave, um usuário) é estável.
+    expect(imp.daUnidade('medx', '1', null, '-55')).toBe(imp.daUnidade('medx', '1', '', '-55'))
+    // Com documento, o usuário não entra: a mesma unidade em qualquer chave da conta.
+    expect(imp.daUnidade('medx', '1', '11.111.111/0001-11', 'a')).toBe(imp.daUnidade('medx', '1', '11111111000111', 'b'))
+    // A antiga (só para reconhecer a escolha gravada antes) é outra, e não depende do usuário.
+    const antiga = imp.daUnidadeSemDocumentoAntiga('medx', '1')
+    expect(antiga).toMatch(/^[0-9a-f]{64}$/)
+    expect(antiga).not.toBe(imp.daUnidade('medx', '1', null, '-55'))
   })
 
   it('a posse do agendamento é da CONTA e do id cru, sem a clínica (R5): duas clínicas da conta dão a mesma', () => {
@@ -168,12 +181,12 @@ describe('impressões da unidade, do agendamento e da supressão (R1, R5, R8)', 
   it('cada uso tem rótulo próprio: o mesmo texto não dá a mesma impressão em dois usos', () => {
     // O nome "7199990000" e o telefone 7199990000 não colidem.
     expect(imp.supressaoPorNome('7199990000')).not.toBe(imp.supressaoPorTelefone('7199990000'))
-    expect(imp.doAgendamento('medx', CONTA_X, '5')).not.toBe(`h:${imp.daUnidade('medx', '5', null)}`)
+    expect(imp.doAgendamento('medx', CONTA_X, '5')).not.toBe(`h:${imp.daUnidade('medx', '5', null, 'u1')}`)
   })
 
   it('outro pepper dá outras impressões; em produção, sem ele, a subida falha', () => {
     const outro = new ImpressoesDeIntegracoes({ pepper: `${PEPPER}-outro` })
-    expect(outro.daUnidade('medx', '5', null)).not.toBe(imp.daUnidade('medx', '5', null))
+    expect(outro.daUnidade('medx', '5', null, 'u1')).not.toBe(imp.daUnidade('medx', '5', null, 'u1'))
     expect(() => ImpressoesDeIntegracoes.doAmbiente({ NODE_ENV: 'production' } as NodeJS.ProcessEnv)).toThrow(
       /FIR_INTEGRACOES_PEPPER/,
     )

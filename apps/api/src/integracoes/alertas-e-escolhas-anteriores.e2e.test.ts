@@ -205,7 +205,7 @@ afterAll(async () => {
   const contas = await migrate.query<{ id: string }>(
     `SELECT conta_do_medx_id AS id FROM impressoes_da_conta_do_medx WHERE impressao_da_unidade = ANY($1)
      UNION SELECT id FROM contas_do_medx WHERE impressao_da_chave_vigente = ANY($2)`,
-    [unidadesVistas.map((u) => impressoes.daUnidade('medx', u.id, u.documento)), tokens.map((t) => selo.impressao('medx', t))],
+    [unidadesVistas.map((u) => impressoes.daUnidade('medx', u.id, u.documento, '0')), tokens.map((t) => selo.impressao('medx', t))],
   )
   for (const c of clinicas) await apagarClinicaDeTeste(migrate, c.id)
   for (const g of grupos) await migrate.query('DELETE FROM grupos WHERE id = $1', [g])
