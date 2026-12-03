@@ -21,6 +21,7 @@ import {
   setorSemConsultas,
   setorNoLugarDoVazio,
   rotuloDoSetor,
+  avisoDoSetorDaConta,
 } from './escolha'
 
 const unidade = (o: Partial<CatalogoDoMedxNoPainel['unidades'][number]> & { id: string; nome: string }) => ({
@@ -347,5 +348,48 @@ describe('a contagem de consultas por setor (03/12/2026)', () => {
     )
     expect(rotuloDoSetor(contado('2', 'Telemedicina', 1), null)).toBe('Telemedicina (1 consulta nos próximos 14 dias)')
     expect(rotuloDoSetor(contado('3', 'Estética', null), null)).toBe('Estética')
+  })
+})
+
+describe('o aviso do setor que pode trazer a agenda de outra clínica da conta', () => {
+  const conta = (unidades: { id: string; nome: string }[], setores: { id: string; nome: string; consultasProximas: number | null }[]): CatalogoDoMedxNoPainel => ({
+    testadoEm: '2026-12-03T12:00:00.000Z',
+    unidades: unidades.map((u) => unidade(u)),
+    setores,
+  })
+  const duasClinicas = conta(
+    [{ id: '1', nome: 'SEDE (Matriz) - Recife' }, { id: '-7', nome: 'FILIAL - Olinda' }],
+    [{ id: '1', nome: 'Clínica', consultasProximas: 150 }, { id: '-9', nome: 'FILIAL - Olinda', consultasProximas: 0 }],
+  )
+
+  it('conta com duas clínicas e um setor sem o nome desta: avisa, com as clínicas e a contagem', () => {
+    expect(avisoDoSetorDaConta(duasClinicas, '-7', '1')).toBe(
+      'Esta conta do MedX tem 2 clínicas: SEDE (Matriz) - Recife e FILIAL - Olinda. ' +
+        'O setor Clínica (150 consultas nos próximos 14 dias) não tem o nome desta clínica e pode guardar as consultas das outras. ' +
+        'Se escolher este setor, todas as consultas marcadas nele aparecem aqui. ' +
+        'Para trazer só as desta clínica, a recepção dela marca as consultas num setor só dela no MedX.',
+    )
+  })
+
+  it('o setor com o nome desta clínica não avisa', () => {
+    expect(avisoDoSetorDaConta(duasClinicas, '-7', '-9')).toBeNull()
+  })
+
+  it('conta com uma clínica só, ou sem setor escolhido, não avisa', () => {
+    const uma = conta([{ id: '4', nome: 'Geral' }], [{ id: '1', nome: 'Clínica', consultasProximas: 12 }])
+    expect(avisoDoSetorDaConta(uma, '4', '1')).toBeNull()
+    expect(avisoDoSetorDaConta(duasClinicas, '-7', null)).toBeNull()
+  })
+
+  it('sem contagem, avisa sem número; com mais de cinco clínicas, só a quantidade', () => {
+    const muitas = conta(
+      ['A', 'B', 'C', 'D', 'E', 'F'].map((n, i) => ({ id: String(i), nome: `Unidade ${n}` })),
+      [{ id: '1', nome: 'Geral', consultasProximas: null }],
+    )
+    expect(avisoDoSetorDaConta(muitas, '0', '1')).toBe(
+      'Esta conta do MedX tem 6 clínicas. O setor Geral não tem o nome desta clínica e pode guardar as consultas das outras. ' +
+        'Se escolher este setor, todas as consultas marcadas nele aparecem aqui. ' +
+        'Para trazer só as desta clínica, a recepção dela marca as consultas num setor só dela no MedX.',
+    )
   })
 })

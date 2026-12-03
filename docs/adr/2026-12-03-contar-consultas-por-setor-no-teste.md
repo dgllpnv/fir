@@ -22,6 +22,12 @@ No Dr. Alyson, o nome levou a "FILIAL - SCC", um setor que existe e está vazio;
    - dois ou mais candidatos continuam sem sugestão.
    - A sugestão nunca grava sozinha: quem configura confere e grava.
 4. **A lista do passo 5 mostra a contagem** ("Clínica (200 ou mais consultas nos próximos 14 dias)") e o texto da sugestão diz o motivo (pelo nome, ou por ser o único com consultas).
+5. **Quem decide se o setor é desta clínica é a clínica, e a tela diz o que a escolha traz** (`avisoDoSetorDaConta`, na tela). Quando a conta tem mais de uma clínica do MedX e o setor escolhido não tem o nome da clínica escolhida, o passo 5 avisa:
+   - quais são as clínicas da conta;
+   - que todas as consultas marcadas naquele setor aparecem aqui;
+   - que, para trazer só as desta clínica, a recepção dela marca as consultas num setor só dela no MedX.
+
+   A FIR não bloqueia nem decide. A troca continua exigindo a confirmação do titular (R7), que fica na trilha. Caso real: na conta do Dr. Alyson, a sede e a filial recebem pagamentos todo mês, e todas as consultas estão no setor "Clínica". Ler a agenda inteira e separar só na FIR continua descartado (spec `medx-o-que-e-desta-clinica`, "Alternativas descartadas").
 
 ## Consequências
 

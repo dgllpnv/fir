@@ -15,6 +15,7 @@ import { chamar, ErroDaApi } from '@/lib/api'
 import type { Estado } from '@/lib/dados'
 import { quandoNaClinica } from '../../../atividades/rotulos'
 import {
+  avisoDoSetorDaConta,
   consultasDoSetor,
   corpoDaEscolha,
   ehTroca,
@@ -165,6 +166,7 @@ function FormularioDaEscolha({
   const sugestaoAtiva = setorFoiSugerido && setor !== null
   const setorEscolhido = catalogo.setores.find((s) => s.id === setor) ?? null
   const nomeDoSetor = setorEscolhido?.nome ?? null
+  const avisoDaConta = avisoDoSetorDaConta(catalogo, unidadeId, setor)
 
   function marcarUnidade(id: string) {
     setUnidadeId(id)
@@ -278,6 +280,12 @@ function FormularioDaEscolha({
           </small>
         ) : null}
       </label>
+
+      {avisoDaConta === null ? null : (
+        <p className="superadmin-aviso" role="note">
+          {avisoDaConta}
+        </p>
+      )}
 
       {trocaDeUnidade && unidade !== null ? (
         <p className="superadmin-aviso" role="note">

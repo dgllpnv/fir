@@ -6,7 +6,7 @@ import type {
   EscolhaDoMedxNoPainel,
   IntegracaoNoPainel,
 } from '@fir/contracts'
-import { sugerirSetor } from '@fir/domain'
+import { motivoDaSugestao, sugerirSetor } from '@fir/domain'
 
 /**
  * As decisões da tela "Qual clínica do MedX é esta?" e do setor da agenda,
@@ -266,6 +266,36 @@ export function consultasDoSetor(s: SetorDoCatalogo): string {
   if (n === null) return ''
   const quantas = n === 0 ? 'nenhuma consulta' : n >= 200 ? '200 ou mais consultas' : n === 1 ? '1 consulta' : `${n} consultas`
   return `${quantas} nos próximos 14 dias`
+}
+
+/**
+ * O aviso do passo 5 quando o setor pode trazer a agenda de OUTRA clínica da
+ * mesma conta: a conta tem mais de uma clínica do MedX e o setor escolhido não
+ * tem o nome da clínica escolhida. O MedX não separa a agenda por clínica (só o
+ * setor separa), então quem decide é a clínica, sabendo o que escolhe; a FIR
+ * não decide por ela (spec `medx-o-que-e-desta-clinica` R5 e R7). Caso real: a
+ * conta do Dr. Alyson, com duas clínicas e todas as consultas num setor só.
+ */
+export function avisoDoSetorDaConta(
+  catalogo: CatalogoDoMedxNoPainel,
+  unidadeId: string | null,
+  setorId: string | null,
+): string | null {
+  if (catalogo.unidades.length < 2 || unidadeId === null || setorId === null) return null
+  const unidade = catalogo.unidades.find((u) => u.id === unidadeId)
+  const setor = catalogo.setores.find((s) => s.id === setorId)
+  if (unidade === undefined || setor === undefined) return null
+  if (motivoDaSugestao(unidade.nome, setor) === 'nome') return null
+  const n = catalogo.unidades.length
+  const nomes = catalogo.unidades.map((u) => u.nome)
+  const quais = n <= 5 ? `: ${nomes.slice(0, -1).join(', ')} e ${nomes[n - 1]!}` : ''
+  const contagem = consultasDoSetor(setor)
+  return (
+    `Esta conta do MedX tem ${n} clínicas${quais}. ` +
+    `O setor ${setor.nome}${contagem === '' ? '' : ` (${contagem})`} não tem o nome desta clínica e pode guardar as consultas das outras. ` +
+    'Se escolher este setor, todas as consultas marcadas nele aparecem aqui. ' +
+    'Para trazer só as desta clínica, a recepção dela marca as consultas num setor só dela no MedX.'
+  )
 }
 
 /** O texto da opção do setor no passo 5: o nome, a contagem do teste e a marca de vazio. */
