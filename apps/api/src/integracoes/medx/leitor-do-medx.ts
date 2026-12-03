@@ -129,13 +129,70 @@ export function avaliarEscopos(
   return { faltam, sobram }
 }
 
+/**
+ * O RITMO DAS CHAMADAS ao MedX (o 429 que derrubava a rodada, 02/12/2026).
+ *
+ * Medido com as chaves reais: perto de 30 chamadas seguidas, o MedX responde
+ * 429. Antes, o 429 derrubava a rodada inteira; a seguinte refazia as mesmas
+ * chamadas e caía de novo, para sempre (uma agenda de 825 consultas nunca
+ * virava cartão). Agora, duas peças, no único ponto que fala com o fio:
+ *
+ *  - **intervalo:** duas chamadas deste leitor nunca saem com menos de
+ *    `intervaloMs` entre elas. O worker é um processo só e roda uma rodada por
+ *    vez, então o intervalo vale para a conta inteira;
+ *  - **esperar e tentar de novo:** no 429, espera o `Retry-After` do MedX (ou
+ *    `esperaPadraoMs`), nunca mais que `esperaMaximaMs`, e tenta de novo, até
+ *    `tentativas` vezes. Depois disso, o `limite` sobe a quem chamou — e a
+ *    agenda decide o que dá para gravar com o que já leu.
+ *
+ * O padrão é SEM ritmo (os testes não esperam); o worker passa `RITMO_DO_MEDX`.
+ */
+export type RitmoDasChamadas = {
+  readonly intervaloMs: number
+  readonly tentativas: number
+  readonly esperaPadraoMs: number
+  readonly esperaMaximaMs: number
+  readonly esperar?: (ms: number) => Promise<void>
+}
+
+export const RITMO_DO_MEDX: RitmoDasChamadas = {
+  intervaloMs: 1_000,
+  tentativas: 3,
+  esperaPadraoMs: 20_000,
+  esperaMaximaMs: 60_000,
+}
+
+const SEM_RITMO: RitmoDasChamadas = { intervaloMs: 0, tentativas: 0, esperaPadraoMs: 0, esperaMaximaMs: 0 }
+
 export class LeitorDoMedx {
   private readonly sessoes = new Map<string, Sessao>()
+  private ultimaChamada = Number.NEGATIVE_INFINITY
+  private readonly esperar: (ms: number) => Promise<void>
 
   constructor(
     private readonly transporte: Transporte,
     private readonly agora: () => number = Date.now,
-  ) {}
+    private readonly ritmo: RitmoDasChamadas = SEM_RITMO,
+  ) {
+    this.esperar = ritmo.esperar ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
+  }
+
+  /** Toda chamada passa aqui: o intervalo antes, e o 429 esperado e tentado de novo. */
+  private async chamar(p: Pedido): Promise<string> {
+    for (let tentativa = 0; ; tentativa++) {
+      const falta = this.ultimaChamada + this.ritmo.intervaloMs - this.agora()
+      if (falta > 0) await this.esperar(falta)
+      this.ultimaChamada = this.agora()
+      try {
+        return await this.transporte(p)
+      } catch (e) {
+        if (!(e instanceof ErroDoMedx) || e.codigo !== 'limite' || tentativa >= this.ritmo.tentativas) throw e
+        const ms = Math.min(e.esperarMs ?? this.ritmo.esperaPadraoMs, this.ritmo.esperaMaximaMs)
+        console.warn(`[integracoes] o MedX pediu para esperar; nova tentativa em ${Math.round(ms / 1000)} s`)
+        await this.esperar(ms)
+      }
+    }
+  }
 
   /** A chave aberta entra aqui e não é guardada: só o JWT, em memória, até expirar. */
   async sessao(clinicaId: string, impressao: string, chave: string): Promise<Sessao> {
@@ -145,7 +202,7 @@ export class LeitorDoMedx {
     // Uma clínica com chave nova deixa a sessão da antiga para trás: esquecer agora.
     for (const chaveDoMapa of this.sessoes.keys()) if (chaveDoMapa.startsWith(`${clinicaId}:`)) this.sessoes.delete(chaveDoMapa)
 
-    const t = this.ler(Token, await this.transporte({ metodo: 'POST', caminho: '/token', corpo: { integrationToken: chave } }))
+    const t = this.ler(Token, await this.chamar({ metodo: 'POST', caminho: '/token', corpo: { integrationToken: chave } }))
     const s: Sessao = {
       jwt: t.accessToken,
       escopos: (t.scope ?? '').split(/\s+/).filter((x) => x !== ''),
@@ -272,7 +329,7 @@ export class LeitorDoMedx {
 
   private get(s: Sessao, caminho: string, query?: Readonly<Record<string, string>>): Promise<string> {
     const p: Pedido = { metodo: 'GET', caminho, bearer: s.jwt, ...(query === undefined ? {} : { query }) }
-    return this.transporte(p)
+    return this.chamar(p)
   }
 
   /**

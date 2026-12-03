@@ -128,6 +128,17 @@ function escolhaSobrevive(
   return unidadeVista && setorVisto
 }
 
+/**
+ * Os status que, pelo NOME, são desmarcação ("Desmarcado", "Cancelado pelo
+ * paciente"). Só preenchem o passo 8 quando ele está VAZIO: sem nenhum, uma
+ * consulta desmarcada no MedX nunca vira "cancelado" na FIR (o Núcleo GA
+ * estava assim em 02/12/2026). A escolha de quem configurou nunca é trocada.
+ */
+export function cancelamentosPadrao(catalogo: readonly StatusDoCatalogo[]): number[] {
+  const semAcento = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  return catalogo.filter((s) => /(^|[^a-z])(desmarc|cancel)/.test(semAcento(s.nome))).map((s) => s.id)
+}
+
 const SEM_ESCOLHA = `unidade_externa_id = NULL, unidade_nome = NULL, unidade_cidade = NULL, impressao_da_unidade = NULL,
   setor_id = NULL, setor_nome = NULL, agenda_ligada = false, faturamento_ligado = false`
 
@@ -384,6 +395,8 @@ export class TesteDeConexao {
              verificacao = 'ok', verificada_em = now(), usuario_externo_nome = $2, usuario_externo_id = $3,
              escopos = $4, unidades_externas = $5, ultimo_erro = $6, conta_do_medx_id = $7,
              catalogo_de_status = coalesce($8::jsonb, catalogo_de_status),
+             status_de_cancelado = CASE WHEN cardinality(status_de_cancelado) = 0 THEN $9::smallint[]
+                                        ELSE status_de_cancelado END,
              ${sobrevive ? '' : `${SEM_ESCOLHA},`}
              atualizada_em = now()
            WHERE impressao_da_chave = $1`,
@@ -396,6 +409,7 @@ export class TesteDeConexao {
             sobrevive ? '' : MENSAGENS_DA_CONTA_DO_MEDX.confira_a_escolha,
             conta,
             v.catalogo === null ? null : JSON.stringify(v.catalogo),
+            v.catalogo === null ? [] : cancelamentosPadrao(v.catalogo),
           ],
         )
         if (!sobrevive) await motivo(c, '')

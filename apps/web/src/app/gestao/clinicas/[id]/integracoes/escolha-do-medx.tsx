@@ -207,8 +207,8 @@ function FormularioDaEscolha({
 
       <h3>5. Setor da agenda</h3>
       <p className="nota">
-        O MedX não separa a agenda por clínica: a FIR lê só o setor escolhido aqui. Sem setor, a
-        agenda não liga.
+        O MedX não separa a agenda por clínica: a FIR lê só o setor escolhido aqui. Escolha o setor
+        em que a recepção marca as consultas desta clínica. Sem setor, a agenda não liga.
       </p>
       <label className="campo">
         Setor da agenda
@@ -228,8 +228,8 @@ function FormularioDaEscolha({
         </select>
         {sugestaoAtiva ? (
           <small>
-            Achamos o setor <b>{nomeDoSetor}</b> pelo nome da clínica do MedX. Confira se está certo antes
-            de gravar.
+            Achamos o setor <b>{nomeDoSetor}</b> pelo nome da clínica do MedX. Confira no MedX se as
+            consultas desta clínica são marcadas nele: um setor com o nome certo pode estar vazio.
           </small>
         ) : unidade !== null && setor === null ? (
           <small>

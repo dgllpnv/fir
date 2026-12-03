@@ -269,3 +269,77 @@ describe('só leitura (D5, gate S-19)', () => {
     }
   })
 })
+
+describe('ritmo das chamadas (o 429 que derrubava a rodada, 02/12/2026)', () => {
+  const RITMO = { intervaloMs: 1_000, tentativas: 3, esperaPadraoMs: 20_000, esperaMaximaMs: 60_000 }
+  function comRelogio() {
+    let agora = 0
+    const esperas: number[] = []
+    const esperar = async (ms: number) => {
+      esperas.push(ms)
+      agora += ms
+    }
+    return { agora: () => agora, esperas, esperar }
+  }
+
+  it('espera o intervalo entre duas chamadas seguidas', async () => {
+    const r = comRelogio()
+    const { t } = falso((p) => (p.caminho === '/token' ? TOKEN_OK : { id: 1, nome: 'x' }))
+    const leitor = new LeitorDoMedx(t, r.agora, { ...RITMO, esperar: r.esperar })
+    const s = await leitor.sessao('c1', 'i1', 'chave')
+    await leitor.usuarioAtual(s)
+    await leitor.usuarioAtual(s)
+    expect(r.esperas).toEqual([1_000, 1_000])
+  })
+
+  it('no 429, espera o Retry-After e tenta de novo; passa na segunda', async () => {
+    const r = comRelogio()
+    const { t, pedidos } = falso((p, n) =>
+      p.caminho === '/token' ? TOKEN_OK : n === 2 ? new ErroDoMedx('limite', 7_000) : { id: 1, nome: 'x' },
+    )
+    const leitor = new LeitorDoMedx(t, r.agora, { ...RITMO, intervaloMs: 0, esperar: r.esperar })
+    const s = await leitor.sessao('c1', 'i1', 'chave')
+    expect(await leitor.usuarioAtual(s)).toEqual({ id: '1', nome: 'x' })
+    expect(pedidos).toHaveLength(3)
+    expect(r.esperas).toEqual([7_000])
+  })
+
+  it('sem Retry-After, espera o padrão; e nunca mais que o teto', async () => {
+    const r = comRelogio()
+    let n429 = 0
+    const { t } = falso((p) => {
+      if (p.caminho === '/token') return TOKEN_OK
+      n429++
+      return n429 === 1 ? new ErroDoMedx('limite') : n429 === 2 ? new ErroDoMedx('limite', 3_600_000) : { id: 1, nome: 'x' }
+    })
+    const leitor = new LeitorDoMedx(t, r.agora, { ...RITMO, intervaloMs: 0, esperar: r.esperar })
+    await leitor.usuarioAtual(await leitor.sessao('c1', 'i1', 'chave'))
+    expect(r.esperas).toEqual([20_000, 60_000])
+  })
+
+  it('depois das tentativas, o limite sobe a quem chamou', async () => {
+    const r = comRelogio()
+    const { t, pedidos } = falso((p) => (p.caminho === '/token' ? TOKEN_OK : new ErroDoMedx('limite')))
+    const leitor = new LeitorDoMedx(t, r.agora, { ...RITMO, intervaloMs: 0, esperar: r.esperar })
+    const s = await leitor.sessao('c1', 'i1', 'chave')
+    await expect(leitor.usuarioAtual(s)).rejects.toMatchObject({ codigo: 'limite' })
+    expect(pedidos).toHaveLength(1 + 4) // o token, a chamada e as 3 tentativas
+  })
+
+  it('outro erro não é tentado de novo', async () => {
+    const r = comRelogio()
+    const { t, pedidos } = falso((p) => (p.caminho === '/token' ? TOKEN_OK : new ErroDoMedx('indisponivel')))
+    const leitor = new LeitorDoMedx(t, r.agora, { ...RITMO, intervaloMs: 0, esperar: r.esperar })
+    const s = await leitor.sessao('c1', 'i1', 'chave')
+    await expect(leitor.usuarioAtual(s)).rejects.toMatchObject({ codigo: 'indisponivel' })
+    expect(pedidos).toHaveLength(2)
+    expect(r.esperas).toEqual([])
+  })
+
+  it('sem ritmo (o padrão), nada espera: o 429 sobe na hora', async () => {
+    const { t, pedidos } = falso((p) => (p.caminho === '/token' ? TOKEN_OK : new ErroDoMedx('limite')))
+    const leitor = new LeitorDoMedx(t)
+    await expect(leitor.usuarioAtual(await leitor.sessao('c1', 'i1', 'chave'))).rejects.toMatchObject({ codigo: 'limite' })
+    expect(pedidos).toHaveLength(2)
+  })
+})

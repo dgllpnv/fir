@@ -20,7 +20,7 @@ import { usePainel } from '../../../contexto'
 import { ErroDoPainel } from '../../../pecas'
 import { Dossie, NavDaClinica } from '../dossie'
 import { AlertasDoMedxNoTopo, EscolhasAnteriores } from './alertas-e-anteriores'
-import { avisoDeRevogacao, oQueFaltaParaLigar, podeTrocarChaveDaConta } from './escolha'
+import { avisoDeRevogacao, estadoDaIntegracao, oQueFaltaParaLigar, podeTrocarChaveDaConta } from './escolha'
 import { AutorizacaoDoTitular, EscolhaDoMedx } from './escolha-do-medx'
 
 /**
@@ -146,6 +146,7 @@ export default function IntegracoesDaClinica() {
             querMedx={querMedx}
             aoEscolher={setQuerMedx}
           />
+          {d.provedor === 'medx' ? <EstadoEmFrases d={d} /> : null}
           {d.provedor === 'medx' ? (
             <AlertasDoMedxNoTopo clinica={clinica} base={base} alertas={alertas} avisar={setRecado} />
           ) : null}
@@ -181,6 +182,24 @@ export default function IntegracoesDaClinica() {
 
       <Toast recado={recado} aoFechar={() => setRecado(null)} />
     </section>
+  )
+}
+
+/** O estado da integração em frases, antes dos passos: o que lê, e o que falta e onde. */
+function EstadoEmFrases({ d }: { d: IntegracaoNoPainel }) {
+  const linhas = estadoDaIntegracao(d)
+  if (linhas.length === 0) return null
+  return (
+    <div className="superadmin-secao" role="status" aria-label="Estado da integração">
+      <ul className="superadmin-estado">
+        {linhas.map((l) => (
+          <li key={l.texto} data-tom={l.tom}>
+            <span className={`pill ${l.tom}`}>{l.tom === 'bom' ? 'ok' : l.tom === 'mau' ? 'erro' : 'atenção'}</span>
+            <span>{l.texto}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 

@@ -56,14 +56,17 @@ import { RitmoDaContaDoMedx } from './ritmo-da-conta'
  *    HMAC antes de tocar o banco; o do agendamento vai também SELADO, só para
  *    a confirmação por id;
  *  - **contato só sem vínculo (B.0):** `/contatos/{id}` só para paciente sem
- *    vínculo pelo id do MedX, num compromisso que vai virar cartão, até 50 por
+ *    vínculo pelo id do MedX, num compromisso que vai virar cartão, até 150 por
  *    ciclo; o resto espera o próximo.
  *
  * NADA daqui vai para log além de contagens e códigos do catálogo.
  */
 
 const DIAS_DA_PRIMEIRA_JANELA = 31
-export const MAXIMO_DE_CONTATOS_POR_CICLO = 50
+// 150 (era 50): com o ritmo de 1 s por chamada, uma rodada cabe em ~3 minutos,
+// e a agenda real do Dr. Alyson (825 consultas, ~560 pacientes sem vínculo)
+// enche em ~4 rodadas, não em 12 (02/12/2026). A mais próxima vem primeiro.
+export const MAXIMO_DE_CONTATOS_POR_CICLO = 150
 export const MAXIMO_DE_CONFIRMACOES_POR_CICLO = 100
 const PROVEDOR = 'medx'
 
@@ -305,9 +308,14 @@ export class AgendaDoMedx implements AgendaProvider {
     const foramParaOutraClinica = new Set<string>()
     const achados: Conhecido[] = []
     const inexistentes: Conhecido[] = []
+    // O MedX pediu para esperar e o leitor já tentou de novo: a lista inteira já
+    // chegou, então o que falta perguntar fica para o próximo ciclo, e esta
+    // rodada grava o que tem. Derrubá-la refazia as mesmas chamadas a cada 15
+    // minutos e caía sempre no mesmo ponto (02/12/2026).
+    let limiteNaConfirmacao = false
     for (const k of sumidos) {
       const id = k.referencia_cifrada === null ? null : this.abertura.abrirReferencia(clinicaId, PROVEDOR, k.referencia_cifrada)
-      if (id === null || ciclo.confirmacoesPorId >= MAXIMO_DE_CONFIRMACOES_POR_CICLO) {
+      if (id === null || limiteNaConfirmacao || ciclo.confirmacoesPorId >= MAXIMO_DE_CONFIRMACOES_POR_CICLO) {
         naoDecididos.add(k.uid_externo)
         continue
       }
@@ -334,8 +342,9 @@ export class AgendaDoMedx implements AgendaProvider {
           inexistentes.push(k) // sumiu de verdade — se a trava abaixo deixar
           continue
         }
-        // Chave recusada ou limite: a rodada inteira para. O resto: não decide agora.
-        if (e instanceof ErroDoMedx && (e.codigo === 'recusada' || e.codigo === 'limite')) throw e
+        // Chave recusada: a rodada inteira para. Limite: para de perguntar, não decide agora.
+        if (e instanceof ErroDoMedx && e.codigo === 'recusada') throw e
+        if (e instanceof ErroDoMedx && e.codigo === 'limite') limiteNaConfirmacao = true
         naoDecididos.add(k.uid_externo)
       }
     }
@@ -360,11 +369,21 @@ export class AgendaDoMedx implements AgendaProvider {
     const telefones = new Map<string, string | null>()
     const adiados = new Set<string>()
     let tetoAvisado = false
-    for (const [uid, id] of opacoDoAgendamento) {
+    let limiteNoContato = false
+    // A consulta mais próxima pede o telefone primeiro: com o teto, ou com o
+    // MedX pedindo para esperar, o que fica para o próximo ciclo é o mais longe.
+    const porData = [...opacoDoAgendamento].sort(
+      ([, a], [, b]) => porId.get(a)!.inicio.getTime() - porId.get(b)!.inicio.getTime(),
+    )
+    for (const [uid, id] of porData) {
       const l = porId.get(id)!
       if (jaConhecido.has(uid) || l.paciente === null || l.cancelado || l.inicio < j.agora) continue
       const pid = l.paciente.id
       if (vinculados.has(opacoDoPaciente.get(pid)!) || telefones.has(pid)) continue
+      if (limiteNoContato) {
+        adiados.add(uid)
+        continue
+      }
       if (ciclo.chamadasDeContato >= MAXIMO_DE_CONTATOS_POR_CICLO) {
         adiados.add(uid)
         if (!tetoAvisado) console.warn(`[integracoes] ALERTA clínica ${clinicaId}: teto de contatos do ciclo atingido`)
@@ -380,7 +399,12 @@ export class AgendaDoMedx implements AgendaProvider {
           telefones.set(pid, null)
           continue
         }
-        if (e instanceof ErroDoMedx && (e.codigo === 'recusada' || e.codigo === 'limite')) throw e
+        if (e instanceof ErroDoMedx && e.codigo === 'recusada') throw e
+        if (e instanceof ErroDoMedx && e.codigo === 'limite') {
+          // Mesmo caso da confirmação: os telefones que faltam ficam para o próximo ciclo.
+          limiteNoContato = true
+          console.warn(`[integracoes] clínica ${clinicaId}: o MedX pediu para esperar; o resto dos telefones fica para o próximo ciclo`)
+        }
         adiados.add(uid)
       }
     }

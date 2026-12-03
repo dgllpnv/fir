@@ -829,3 +829,21 @@ table.superadmin-lista .data { font-variant-numeric: tabular-nums; white-space: 
   background: var(--surface);
   padding: 12px 16px;
 }
+
+/* O estado da integração em frases, no topo da tela de Integrações. O tom vem do traço à esquerda e da pílula. */
+.superadmin-estado { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.superadmin-estado > li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--ok);
+  border-radius: var(--r);
+  background: var(--surface);
+  padding: 10px 14px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.superadmin-estado > li[data-tom="alerta"] { border-left-color: var(--warn); }
+.superadmin-estado > li[data-tom="mau"] { border-left-color: var(--bad); }
+.superadmin-estado > li > .pill { flex: none; }

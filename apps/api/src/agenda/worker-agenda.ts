@@ -5,7 +5,7 @@ import { AberturaDeIntegracoes, ImpressoesDeIntegracoes } from '../integracoes/c
 import { JOB_TESTAR_INTEGRACAO } from '../integracoes/jobs'
 import { AgendaDoMedx } from '../integracoes/medx/agenda-do-medx'
 import { FaturamentoDoMedx } from '../integracoes/medx/faturamento-do-medx'
-import { LeitorDoMedx } from '../integracoes/medx/leitor-do-medx'
+import { LeitorDoMedx, RITMO_DO_MEDX } from '../integracoes/medx/leitor-do-medx'
 import { RetencaoDoMedx } from '../integracoes/medx/retencao-do-medx'
 import { RitmoDaContaDoMedx } from '../integracoes/medx/ritmo-da-conta'
 import { SupressaoDeAgendaExterna } from '../integracoes/supressao-de-agenda-externa'
@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   // lidas NA SUBIDA: produção sem elas cai aqui, não no primeiro teste. Um
   // leitor só: a sessão (JWT em memória) serve ao teste e à agenda.
   const abertura = AberturaDeIntegracoes.doAmbiente()
-  const leitorDoMedx = new LeitorDoMedx(criarTransporte({ base: baseDoMedxDoAmbiente() }))
+  const leitorDoMedx = new LeitorDoMedx(criarTransporte({ base: baseDoMedxDoAmbiente() }), Date.now, RITMO_DO_MEDX)
   // O pepper das impressões (R1, R5, R8) também é lido na subida.
   const impressoes = ImpressoesDeIntegracoes.doAmbiente()
   const testeDeConexao = new TesteDeConexao(banco, abertura, leitorDoMedx, impressoes)

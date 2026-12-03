@@ -17,6 +17,8 @@ import {
   repeticoesDoAlerta,
   rotuloDaEscolhaAnterior,
   setorSugerido,
+  estadoDaIntegracao,
+  setorSemConsultas,
 } from './escolha'
 
 const unidade = (o: Partial<CatalogoDoMedxNoPainel['unidades'][number]> & { id: string; nome: string }) => ({
@@ -247,5 +249,66 @@ describe('os alertas ao Operador (R10.1)', () => {
   it('a repetição aparece só quando repetiu', () => {
     expect(repeticoesDoAlerta(alerta({}))).toBeNull()
     expect(repeticoesDoAlerta(alerta({ ocorrencias: 7 }))).toBe('aconteceu 7 vezes')
+  })
+})
+
+describe('a linha de estado e o setor sem consultas (02/12/2026)', () => {
+  const ciclo = (lidos: number, resultado: 'ok' | 'falhou' = 'ok', n = 0) => ({
+    em: `2026-12-02T1${n}:00:00.000Z`,
+    janelaDe: '2026-12-02T03:00:00.000Z',
+    janelaAte: '2026-01-31T03:00:00.000Z',
+    agendamentosLidos: lidos,
+    paginas: 2,
+    chamadasDeContato: 0,
+    confirmacoesPorId: 0,
+    resultado,
+  })
+  const agenda = (ciclos: ReturnType<typeof ciclo>[], ultimoErro = '') => ({
+    ativa: true,
+    ultimaLeituraEm: null,
+    ultimoSucessoEm: null,
+    ultimoErro,
+    ultimoResumo: null,
+    ciclos,
+  })
+  const ligada = (o: Partial<IntegracaoNoPainel>) =>
+    integracao({ ligadoAgenda: true, ligadoFaturamento: true, statusDeCancelado: [0], ...o })
+
+  it('quatro leituras certas com zero: o setor está vazio; uma com consultas, ou uma falha no meio, não', () => {
+    expect(setorSemConsultas(agenda([ciclo(0), ciclo(0), ciclo(0), ciclo(0)]))).toBe(true)
+    expect(setorSemConsultas(agenda([ciclo(0), ciclo(0), ciclo(0)]))).toBe(false)
+    expect(setorSemConsultas(agenda([ciclo(0), ciclo(0), ciclo(0), ciclo(3)]))).toBe(false)
+    expect(setorSemConsultas(agenda([ciclo(0), ciclo(0, 'falhou'), ciclo(0), ciclo(0)]))).toBe(false)
+    expect(setorSemConsultas(null)).toBe(false)
+  })
+
+  it('o caso do Dr. Alyson: ligada, lendo zero, aparece o aviso para conferir o setor no passo 5', () => {
+    const linhas = estadoDaIntegracao(ligada({ agenda: agenda([ciclo(0), ciclo(0), ciclo(0), ciclo(0)]) }))
+    expect(linhas[0]).toMatchObject({ tom: 'alerta' })
+    expect(linhas[0]!.texto).toMatch(/Agenda Centro não trouxe nenhuma consulta.*passo 5/)
+  })
+
+  it('o caso do Núcleo: sem autorização, diz que a agenda e o faturamento esperam o passo 6', () => {
+    const linhas = estadoDaIntegracao(integracao({ ligadoAgenda: false, ligadoFaturamento: false, autorizacaoDoTitular: null, statusDeCancelado: [] }))
+    expect(linhas.map((l) => l.texto)).toEqual([
+      expect.stringMatching(/^Agenda desligada\. .*passo 6/),
+      expect.stringMatching(/^Faturamento desligado\. .*passo 6/),
+      expect.stringMatching(/passo 8/),
+    ])
+  })
+
+  it('lendo: diz quantas consultas vieram; leitura com erro mostra o erro', () => {
+    expect(estadoDaIntegracao(ligada({ agenda: agenda([ciclo(14)]) }))[0]).toEqual({
+      tom: 'bom',
+      texto: 'Agenda lendo o setor Agenda Centro: 14 consultas na última leitura.',
+    })
+    expect(estadoDaIntegracao(ligada({ agenda: agenda([ciclo(1)], 'O MedX está fora do ar.') }))[0]).toMatchObject({ tom: 'mau' })
+  })
+
+  it('teste recusado vem antes de tudo; só FIR não tem linha', () => {
+    expect(estadoDaIntegracao(integracao({ estado: 'recusada', ultimoErro: 'O MedX recusou a chave.' }))).toEqual([
+      { tom: 'mau', texto: 'O último teste de conexão falhou: O MedX recusou a chave. Use Testar conexão de novo.' },
+    ])
+    expect(estadoDaIntegracao(integracao({ provedor: 'so_fir' }))).toEqual([])
   })
 })

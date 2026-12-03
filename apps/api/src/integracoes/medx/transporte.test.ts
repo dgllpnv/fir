@@ -3,7 +3,7 @@ import { lookup } from 'node:dns'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ErroDoMedx } from './erros'
-import { type Transporte, criarTransporte } from './transporte'
+import { type Transporte, criarTransporte, esperaPedida } from './transporte'
 
 /**
  * O transporte do MedX (gate S-8, S-10, S-11) contra um servidor falso local.
@@ -121,7 +121,20 @@ describe('transporte do MedX', () => {
     const inicio = Date.now()
     const e = await erroDe(transporte()({ metodo: 'GET', caminho: '/limite' }))
     expect(e.codigo).toBe('limite')
+    // O transporte não dorme: ele só leva o pedido do MedX a quem decide esperar (o leitor).
+    expect(e.esperarMs).toBe(3_600_000)
     expect(Date.now() - inicio).toBeLessThan(2000)
+  })
+
+  it('o Retry-After vira milissegundos: segundos, data HTTP, ou nada', () => {
+    const agora = Date.parse('2026-12-02T20:00:00Z')
+    expect(esperaPedida('30', agora)).toBe(30_000)
+    expect(esperaPedida(['5'], agora)).toBe(5_000)
+    expect(esperaPedida('Wed, 02 Dec 2026 20:00:12 GMT', agora)).toBe(12_000)
+    expect(esperaPedida('Wed, 02 Dec 2026 19:00:00 GMT', agora)).toBe(0)
+    expect(esperaPedida(undefined, agora)).toBeNull()
+    expect(esperaPedida('', agora)).toBeNull()
+    expect(esperaPedida('logo', agora)).toBeNull()
   })
 
   it('a base precisa ser https em produção', () => {

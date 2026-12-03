@@ -34,7 +34,14 @@ export const MENSAGENS_DO_MEDX = {
 export type CodigoDoMedx = keyof typeof MENSAGENS_DO_MEDX
 
 export class ErroDoMedx extends Error {
-  constructor(readonly codigo: CodigoDoMedx) {
+  /**
+   * Só no `limite` (429): quanto o MedX pediu para esperar (`Retry-After`), em
+   * milissegundos, quando ele disse. É número nosso, nunca texto de fora.
+   */
+  constructor(
+    readonly codigo: CodigoDoMedx,
+    readonly esperarMs: number | null = null,
+  ) {
     super(MENSAGENS_DO_MEDX[codigo])
     this.name = 'ErroDoMedx'
   }

@@ -146,6 +146,19 @@ describe('Testar conexão, no worker', () => {
     ])
   })
 
+  it('passo 8 vazio: o teste marca os status de desmarcação pelo nome; o que já foi escolhido nunca é trocado', async () => {
+    await gravarChave(clinica)
+    medx.catalogo = { status: [{ id: 0, nome: 'DESMARCADO' }, { id: 1, nome: 'Agendado' }, { id: 3, nome: 'Faltou' }, { id: 7, nome: 'Cancelado pelo paciente' }, { id: 12, nome: 'Compareceu e desistiu' }] }
+    expect(await executor().executar(clinica)).toBe('ok')
+    const cancelados = async () =>
+      (await c.migrate.query('SELECT status_de_cancelado FROM integracoes_da_clinica WHERE clinica_id = $1', [clinica])).rows[0].status_de_cancelado
+    expect(await cancelados()).toEqual([0, 7])
+    await c.migrate.query('UPDATE integracoes_da_clinica SET status_de_cancelado = $2 WHERE clinica_id = $1', [clinica, [3]])
+    await c.migrate.query(`UPDATE integracoes_da_clinica SET verificacao_pedida_em = now() WHERE clinica_id = $1`, [clinica])
+    expect(await executor().executar(clinica)).toBe('ok')
+    expect(await cancelados()).toEqual([3])
+  })
+
   it('o catálogo falhou: a conexão segue verde e o catálogo anterior fica', async () => {
     await gravarChave(clinica)
     await c.migrate.query(

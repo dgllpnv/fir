@@ -16,7 +16,7 @@ import {
   postar,
 } from '../../tarefas/__tests__/cenario'
 import { AberturaDeIntegracoes, ImpressoesDeIntegracoes, SeloDeIntegracoes } from '../cofre-de-integracoes'
-import { AgendaDoMedx } from './agenda-do-medx'
+import { AgendaDoMedx, MAXIMO_DE_CONTATOS_POR_CICLO } from './agenda-do-medx'
 import { ErroDoMedx } from './erros'
 import { escolherNoMedxParaTeste } from '../__tests__/escolha-de-teste'
 import { LeitorDoMedx } from './leitor-do-medx'
@@ -49,6 +49,9 @@ let medx: {
   porPagina: number
   falharPagina?: number
   falharPorId?: boolean
+  /** Depois de N contatos respondidos, o MedX passa a responder 429 (o leitor já esgotou as tentativas). */
+  limiteDepoisDeContatos?: number
+  limiteNaConfirmacao?: boolean
 }
 const pedidos: Pedido[] = []
 const pedidosDeSincronizacao: string[] = []
@@ -90,12 +93,16 @@ const transporte: Transporte = async (p) => {
   const porId = /^\/agenda\/agendamentos\/(-?\d+)$/.exec(p.caminho)
   if (porId) {
     if (medx.falharPorId) throw new ErroDoMedx('indisponivel')
+    if (medx.limiteNaConfirmacao) throw new ErroDoMedx('limite')
     const a = medx.agenda.get(Number(porId[1]))
     if (a === undefined) throw new ErroDoMedx('nao_encontrado')
     return JSON.stringify({ id: Number(porId[1]), inicio: a.inicio, status: { id: a.status ?? 1 }, setor: { id: 3, nome: 'Sala Secreta' }, descricao: 'x' })
   }
   const contato = /^\/contatos\/(-?\d+)$/.exec(p.caminho)
   if (contato) {
+    if (medx.limiteDepoisDeContatos !== undefined && chamadas('/contatos') > medx.limiteDepoisDeContatos) {
+      throw new ErroDoMedx('limite')
+    }
     const ct = medx.contatos.get(Number(contato[1]))
     if (ct === undefined) throw new ErroDoMedx('nao_encontrado')
     return JSON.stringify({ id: Number(contato[1]), dados: { ...ct, email: 'x@y.z', cpfCnpj: '000' } })
@@ -377,15 +384,45 @@ describe('paciente desativado (B.7, D-L1)', () => {
 })
 
 describe('tetos, registro e liga/desliga', () => {
-  it('no máximo 50 chamadas a /contatos por ciclo; o resto entra no ciclo seguinte (B.0)', async () => {
-    for (let i = 0; i < 55; i++) {
+  it(`no máximo ${MAXIMO_DE_CONTATOS_POR_CICLO} chamadas a /contatos por ciclo; o resto entra no ciclo seguinte (B.0)`, async () => {
+    for (let i = 0; i < MAXIMO_DE_CONTATOS_POR_CICLO + 5; i++) {
       medx.agenda.set(5000 + i, { inicio: '2026-10-26T10:00:00', paciente: 8000 + i, nome: `Pessoa Numero ${i}` })
     }
-    expect(await rodar()).toMatchObject({ tipo: 'ok', resumo: { criados: 50 } })
-    expect(chamadas('/contatos')).toBe(50)
+    expect(await rodar()).toMatchObject({ tipo: 'ok', resumo: { criados: MAXIMO_DE_CONTATOS_POR_CICLO } })
+    expect(chamadas('/contatos')).toBe(MAXIMO_DE_CONTATOS_POR_CICLO)
     pedidos.length = 0
     expect(await rodar()).toMatchObject({ tipo: 'ok', resumo: { criados: 5, desmarcados: 0 } })
     expect(chamadas('/contatos')).toBe(5)
+  })
+
+  it('o MedX pede para esperar no meio dos telefones: a rodada termina ok, cria os mais próximos e o resto entra no ciclo seguinte', async () => {
+    // A agenda real do Dr. Alyson (825 consultas) caía assim a cada 15 minutos, para sempre (02/12/2026).
+    for (let i = 0; i < 10; i++) {
+      medx.agenda.set(6000 + i, { inicio: `2026-11-${String(10 - i).padStart(2, '0')}T10:00:00`, paciente: 9000 + i, nome: `Pessoa Numero ${i}` })
+    }
+    medx.limiteDepoisDeContatos = 3
+    expect(await rodar()).toMatchObject({ tipo: 'ok', resumo: { criados: 3, desmarcados: 0 } })
+    // 3 respondidos e o 4º recebeu o 429: depois dele, nenhuma chamada a mais.
+    expect(chamadas('/contatos')).toBe(4)
+    // Os criados são os três mais próximos (1º, 2 e 3/11), não os primeiros da página.
+    expect((await tarefas()).map((t) => t.prazo).sort()).toEqual(['2026-11-01', '2026-11-02', '2026-11-03'])
+    const ciclo = await c.migrate.query('SELECT resultado FROM ciclos_da_agenda_externa WHERE clinica_id = $1', [c.clinica])
+    expect(ciclo.rows).toEqual([{ resultado: 'ok' }])
+
+    delete medx.limiteDepoisDeContatos
+    pedidos.length = 0
+    expect(await rodar()).toMatchObject({ tipo: 'ok', resumo: { criados: 7, desmarcados: 0 } })
+    expect(await tarefas()).toHaveLength(10)
+  })
+
+  it('o MedX pede para esperar na confirmação por id: não desmarca nada, e a rodada termina ok', async () => {
+    medx.agenda.set(1001, { inicio: '2026-10-25T14:00:00', paciente: 501, nome: 'Carla Nova' })
+    await rodar()
+    medx.agenda.set(2000, { inicio: '2026-10-26T08:00:00', paciente: 600, nome: 'Outra' })
+    medx.agenda.delete(1001)
+    medx.limiteNaConfirmacao = true
+    expect(await rodar()).toMatchObject({ tipo: 'ok', resumo: { desmarcados: 0 } })
+    expect((await tarefas())[0]!.etapa).toBe('agendado')
   })
 
   it('o registro do ciclo tem janela e contagens, e nada de id nem nome (B.12)', async () => {

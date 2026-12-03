@@ -36,6 +36,19 @@ export type Transporte = (p: Pedido) => Promise<string>
 type Requisitar = typeof https.request | typeof http.request
 type Lookup = typeof lookupDoSistema
 
+/**
+ * O `Retry-After` do 429, em milissegundos: segundos inteiros ou uma data HTTP
+ * (RFC 9110). Ausente, ilegível ou negativo: `null` — quem espera usa o padrão.
+ */
+export function esperaPedida(valor: string | string[] | undefined, agora: number): number | null {
+  const v = (Array.isArray(valor) ? valor[0] : valor)?.trim() ?? ''
+  if (v === '') return null
+  if (/^\d{1,6}$/.test(v)) return Number(v) * 1000
+  const quando = Date.parse(v)
+  if (Number.isNaN(quando)) return null
+  return Math.max(0, quando - agora)
+}
+
 export function baseDoMedxDoAmbiente(ambiente: NodeJS.ProcessEnv = process.env): string {
   return ambiente['MEDX_API_BASE'] ?? 'https://integracao-app.medx.med.br'
 }
@@ -92,6 +105,10 @@ export function criarTransporte(opcoes: {
             res.resume()
             return falha('redirecionou')
           }
+          if (status === 429) {
+            res.resume()
+            return rejeitar(new ErroDoMedx('limite', esperaPedida(res.headers['retry-after'], Date.now())))
+          }
           if (status !== 200) {
             res.resume()
             return falha(
@@ -101,9 +118,7 @@ export function criarTransporte(opcoes: {
                   ? 'sem_permissao'
                   : status === 404
                     ? 'nao_encontrado'
-                    : status === 429
-                      ? 'limite'
-                      : 'indisponivel',
+                    : 'indisponivel',
             )
           }
           const tipo = String(res.headers['content-type'] ?? '')

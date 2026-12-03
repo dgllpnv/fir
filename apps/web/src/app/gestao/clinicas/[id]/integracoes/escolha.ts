@@ -148,3 +148,73 @@ export function alertasAbertos(alertas: readonly AlertaDoMedx[]): AlertaDoMedx[]
 export function repeticoesDoAlerta(a: AlertaDoMedx): string | null {
   return a.ocorrencias > 1 ? `aconteceu ${a.ocorrencias} vezes` : null
 }
+
+/** Quantas leituras seguidas com zero consultas fazem o painel desconfiar do setor. */
+export const LEITURAS_VAZIAS_PARA_ALERTA = 4
+
+/**
+ * O setor ligado não traz nada: as últimas `LEITURAS_VAZIAS_PARA_ALERTA`
+ * leituras deram certo e leram zero. Foi o caso do Dr. Alyson (02/12/2026):
+ * a sugestão pelo nome escolheu "FILIAL - SCC", que existe no MedX mas
+ * ninguém usa, e a agenda ficou 217 rodadas lendo zero sem nenhum aviso. A
+ * FIR não lê outros setores para comparar (a autorização do titular vale só
+ * para o escolhido); quem confirma é a clínica, no MedX. Os ciclos chegam do
+ * mais recente para o mais antigo.
+ */
+export function setorSemConsultas(agenda: IntegracaoNoPainel['agenda']): boolean {
+  if (agenda === null || !agenda.ativa) return false
+  const ultimos = agenda.ciclos.slice(0, LEITURAS_VAZIAS_PARA_ALERTA)
+  return ultimos.length === LEITURAS_VAZIAS_PARA_ALERTA && ultimos.every((c) => c.resultado === 'ok' && c.agendamentosLidos === 0)
+}
+
+export type LinhaDeEstado = { tom: 'bom' | 'alerta' | 'mau'; texto: string }
+
+/**
+ * O estado da integração em frases, no topo da tela: o que está lendo, e, do
+ * que não está, o que falta e em que passo. Para não precisar abrir os oito
+ * passos para descobrir por que nada chega.
+ */
+export function estadoDaIntegracao(d: IntegracaoNoPainel): LinhaDeEstado[] {
+  if (d.provedor !== 'medx') return []
+  if (d.estado === 'pedida') return [{ tom: 'alerta', texto: 'Testando a conexão com o MedX…' }]
+  if (d.estado === 'recusada') {
+    return [{ tom: 'mau', texto: `O último teste de conexão falhou: ${(d.ultimoErro || 'veja o passo 3').replace(/\.$/, '')}. Use Testar conexão de novo.` }]
+  }
+  const linhas: LinhaDeEstado[] = []
+  const setor = d.escolha?.setor?.nome ?? ''
+  if (!d.ligadoAgenda) {
+    const falta = oQueFaltaParaLigar(d, 'agenda')
+    linhas.push({ tom: 'alerta', texto: `Agenda desligada. ${falta ?? 'Marque Agenda no passo 7 e salve.'}` })
+  } else if (d.agenda !== null && d.agenda.ultimoErro !== '') {
+    linhas.push({ tom: 'mau', texto: `A última leitura da agenda falhou: ${d.agenda.ultimoErro}` })
+  } else if (setorSemConsultas(d.agenda)) {
+    linhas.push({
+      tom: 'alerta',
+      texto:
+        `O setor ${setor} não trouxe nenhuma consulta nas últimas ${LEITURAS_VAZIAS_PARA_ALERTA} leituras. ` +
+        'Confira no MedX em qual setor as consultas desta clínica são marcadas e troque no passo 5.',
+    })
+  } else {
+    const ultimo = d.agenda?.ciclos[0]
+    linhas.push({
+      tom: 'bom',
+      texto:
+        ultimo === undefined
+          ? `Agenda ligada no setor ${setor}. A primeira leitura sai em até 15 minutos.`
+          : `Agenda lendo o setor ${setor}: ${ultimo.agendamentosLidos} ${ultimo.agendamentosLidos === 1 ? 'consulta' : 'consultas'} na última leitura.`,
+    })
+  }
+  if (!d.ligadoFaturamento) {
+    const falta = oQueFaltaParaLigar(d, 'faturamento')
+    linhas.push({ tom: 'alerta', texto: `Faturamento desligado. ${falta ?? 'Marque Faturamento no passo 7 e salve.'}` })
+  } else {
+    linhas.push({ tom: 'bom', texto: `Faturamento lendo ${d.escolha?.unidade?.nome ?? ''}.` })
+  }
+  if (d.statusDeCancelado.length === 0) {
+    linhas.push({
+      tom: 'alerta',
+      texto: 'Nenhum status conta como cancelado (passo 8): uma consulta desmarcada no MedX não vira “Desmarcou” na FIR.',
+    })
+  }
+  return linhas
+}
