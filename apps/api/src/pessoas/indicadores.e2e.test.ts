@@ -1272,3 +1272,255 @@ describe('editar — o alvo muda, o indicador não', () => {
       .expect(201)
   })
 })
+
+// ---------------------------------------------------------------------------
+// A META MANUAL COM UNIDADE, E A OBSERVAÇÃO / PREMIAÇÃO (0126)
+// ---------------------------------------------------------------------------
+
+describe('a meta manual com unidade e a observação / premiação (0126)', () => {
+  type Meta = MetaNaResposta & { id: string; nome: string; tipo: string; observacaoDaMeta: string | null }
+
+  /** Um perfil com `pessoas.gerir` e `config` (a trilha), SEM `valores`. */
+  const entrarSemValores = async (rotulo: string): Promise<string[]> => {
+    const sufixo = `${rotulo}${Date.now()}`.slice(0, 18)
+    const perfil = (
+      await migrate.query<{ id: string }>(
+        `INSERT INTO perfis (clinica_id, chave, nome, perms) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [clinica, `pf_${sufixo}`, `RH sem valores ${sufixo}`, ['pessoas.gerir', 'config']],
+      )
+    ).rows[0]!.id
+    await migrate.query(
+      `INSERT INTO pessoas (clinica_id, nome, usuario, senha_hash, admin, perfil_id)
+       VALUES ($1, 'Marta Unidade', $2, $3, false, $4)`,
+      [clinica, sufixo, await hashDeSenha(SENHA), perfil],
+    )
+    return cookieDe(
+      await srv().post('/v1/entrar').send({ clinica: codigo, usuario: sufixo, senha: SENHA }).expect(200),
+    )
+  }
+
+  const metasDaAna = async (cookie: string[], mes = MES): Promise<Meta[]> => {
+    const r = await srv().get(`/v1/metas-de-pessoa/${mes}`).set('Cookie', cookie).expect(200)
+    return (r.body.pessoas as { fichaId: string; metas: Meta[] }[]).find((p) => p.fichaId === fichaDaAna)!.metas
+  }
+
+  const criarManual = (corpo: Record<string, unknown>, cookie = rh) =>
+    srv()
+      .post(`/v1/metas-de-pessoa/${MES}`)
+      .set('Cookie', cookie)
+      .send({ fichaId: fichaDaAna, indicador: 'manual', ...corpo })
+
+  it('manual em R$: alvo e resultado em CENTAVOS, no par de dinheiro, e o percentual sai certo', async () => {
+    await criarManual({ nome: 'Vendas de dermocosméticos', unidade: 'valor', metaEmDinheiro: '150000' }).expect(201)
+    let [m] = await metasDaAna(rh)
+    expect(m).toMatchObject({ tipo: 'valor', metaEmDinheiro: '150000', metaEmNumero: null, percentual: null })
+
+    // O resultado no campo errado é 422, nunca um número gravado na escala errada.
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}/realizado`)
+      .set('Cookie', rh)
+      .send({ realizadoEmNumero: 900 })
+      .expect(422)
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}/realizado`)
+      .set('Cookie', rh)
+      .send({ realizadoEmDinheiro: '90000' })
+      .expect(200)
+    ;[m] = await metasDaAna(rh)
+    expect(m).toMatchObject({ realizadoEmDinheiro: '90000', realizadoEmNumero: null, percentual: 60 })
+  })
+
+  it('sem `valores`: criar ou lançar manual em R$ é 403, e a leitura entrega SÓ o percentual', async () => {
+    const semValor = await entrarSemValores('mr')
+    await criarManual({ nome: 'Vendas', unidade: 'valor', metaEmDinheiro: '100' }, semValor).expect(403)
+
+    await criarManual({ nome: 'Vendas', unidade: 'valor', metaEmDinheiro: '200000' }).expect(201)
+    const [m] = await metasDaAna(rh)
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}/realizado`)
+      .set('Cookie', rh)
+      .send({ realizadoEmDinheiro: '50000' })
+      .expect(200)
+
+    // Lançar o resultado escolhido deixaria ler o ALVO no percentual.
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}/realizado`)
+      .set('Cookie', semValor)
+      .send({ realizadoEmDinheiro: '1' })
+      .expect(403)
+    // Trocar a unidade (para fugir do R$) também é escrever sobre o alvo em reais.
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}`)
+      .set('Cookie', semValor)
+      .send({ indicador: 'manual', nome: 'Vendas', unidade: 'qtd', metaEmNumero: 1 })
+      .expect(403)
+
+    const [visto] = await metasDaAna(semValor)
+    expect(visto).toMatchObject({ tipo: 'valor', metaEmDinheiro: null, realizadoEmDinheiro: null, percentual: 25 })
+  })
+
+  it('manual em percentual: ponto percentual, teto 100, e o atingimento é resultado sobre alvo', async () => {
+    await criarManual({ nome: 'Conversão de avaliação', unidade: 'pct', metaEmNumero: 101 }).expect(400)
+    await criarManual({ nome: 'Conversão de avaliação', unidade: 'pct', metaEmNumero: 80 }).expect(201)
+    const [m] = await metasDaAna(rh)
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}/realizado`)
+      .set('Cookie', rh)
+      .send({ realizadoEmNumero: 60 })
+      .expect(200)
+    const [depois] = await metasDaAna(rh)
+    expect(depois).toMatchObject({ tipo: 'pct', metaEmNumero: 80, realizadoEmNumero: 60, percentual: 75 })
+    // E o banco recusa por conta própria o alvo acima de 100 na manual em %.
+    await expect(
+      migrate.query(`UPDATE metas_de_pessoa SET alvo = 150 WHERE id = $1`, [m!.id]),
+    ).rejects.toThrow(/alvo_percentual_manual_cabe_em_cem/)
+  })
+
+  it('unidade em meta automática é 400', async () => {
+    await srv()
+      .post(`/v1/metas-de-pessoa/${MES}`)
+      .set('Cookie', rh)
+      .send({ fichaId: fichaDaAna, indicador: 'agendamentos', unidade: 'valor', metaEmNumero: 10 })
+      .expect(400)
+  })
+
+  it('a observação é gravada e devolvida com `valores`, e REDIGIDA sem ela — na tela e na trilha', async () => {
+    const semValor = await entrarSemValores('ob')
+    await srv()
+      .post(`/v1/metas-de-pessoa/${MES}`)
+      .set('Cookie', rh)
+      .send({
+        fichaId: fichaDaAna,
+        indicador: 'agendamentos',
+        metaEmNumero: 40,
+        observacaoDaMeta: 'Bateu: folga no sábado + R$ 150',
+      })
+      .expect(201)
+    const [m] = await metasDaAna(rh)
+    expect(m!.observacaoDaMeta).toBe('Bateu: folga no sábado + R$ 150')
+
+    const [visto] = await metasDaAna(semValor)
+    expect(visto!.observacaoDaMeta).toBeNull()
+    // A quantidade atravessa: esconder "40 agendamentos" seria esconder o trabalho.
+    expect(visto!.metaEmNumero).toBe(40)
+
+    // Editar o alvo SEM o campo não apaga a premiação que ela não vê…
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}`)
+      .set('Cookie', semValor)
+      .send({ indicador: 'agendamentos', metaEmNumero: 45 })
+      .expect(200)
+    // …e escrever nela é 403.
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}`)
+      .set('Cookie', semValor)
+      .send({ indicador: 'agendamentos', metaEmNumero: 45, observacaoDaMeta: 'nada' })
+      .expect(403)
+    const [depois] = await metasDaAna(rh)
+    expect(depois).toMatchObject({ metaEmNumero: 45, observacaoDaMeta: 'Bateu: folga no sábado + R$ 150' })
+
+    // A TRILHA: a coluna já se chama `observacao_da_meta` → `observacaoDaMeta`.
+    const trilha = async (cookie: string[]) =>
+      (
+        await srv()
+          .get(`/v1/auditoria?entidade=metas_de_pessoa&entidadeId=${m!.id}`)
+          .set('Cookie', cookie)
+          .expect(200)
+      ).body.itens as { acao: string; para: Record<string, unknown> | null }[]
+    const itens = await trilha(semValor)
+    expect(itens.find((i) => i.acao === 'criou')!.para!['observacao_da_meta']).toBeNull()
+    expect(JSON.stringify(itens)).not.toContain('folga no sábado')
+  })
+
+  it('a trilha da manual em R$ apaga alvo e resultado para quem não tem `valores`', async () => {
+    const semValor = await entrarSemValores('tr')
+    await criarManual({ nome: 'Pacotes', unidade: 'valor', metaEmDinheiro: '300000' }).expect(201)
+    const [m] = await metasDaAna(rh)
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}/realizado`)
+      .set('Cookie', rh)
+      .send({ realizadoEmDinheiro: '120000' })
+      .expect(200)
+    const itens = (
+      await srv()
+        .get(`/v1/auditoria?entidade=metas_de_pessoa&entidadeId=${m!.id}`)
+        .set('Cookie', semValor)
+        .expect(200)
+    ).body.itens as { acao: string; para: Record<string, unknown> | null }[]
+    const texto = JSON.stringify(itens)
+    expect(texto).not.toContain('300000')
+    expect(texto).not.toContain('120000')
+    expect(itens.find((i) => i.acao === 'criou')!.para).toMatchObject({ metaEmDinheiro: null })
+    expect(itens.find((i) => i.acao === 'alterou')!.para).toMatchObject({ realizadoEmDinheiro: null })
+  })
+
+  it('copiar leva a unidade e a observação — e deixa o resultado no mês de origem', async () => {
+    await criarManual({
+      nome: 'Pacotes vendidos',
+      unidade: 'valor',
+      metaEmDinheiro: '250000',
+      observacaoDaMeta: 'Comissão extra de 2%',
+    }).expect(201)
+    await criarManual({ nome: 'NPS', unidade: 'pct', metaEmNumero: 90 }).expect(201)
+    await srv().post('/v1/metas-de-pessoa/2026-12/copiar').set('Cookie', rh).send({ de: MES }).expect(200)
+
+    const dezembro = await metasDaAna(rh, '2026-12')
+    expect(dezembro.find((m) => m.nome === 'Pacotes vendidos')).toMatchObject({
+      tipo: 'valor',
+      metaEmDinheiro: '250000',
+      observacaoDaMeta: 'Comissão extra de 2%',
+      realizadoEmDinheiro: null,
+    })
+    expect(dezembro.find((m) => m.nome === 'NPS')).toMatchObject({ tipo: 'pct', metaEmNumero: 90 })
+    await migrate.query(`DELETE FROM metas_de_pessoa WHERE clinica_id = $1`, [clinica])
+  })
+
+  it('a unidade só muda ANTES do lançamento: depois, 409; limpo o resultado, muda', async () => {
+    await criarManual({ nome: 'Indicações', metaEmNumero: 10 }).expect(201)
+    const [m] = await metasDaAna(rh)
+    expect(m!.tipo).toBe('qtd')
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}/realizado`)
+      .set('Cookie', rh)
+      .send({ realizadoEmNumero: 4 })
+      .expect(200)
+
+    const trocar = () =>
+      srv()
+        .put(`/v1/metas-de-pessoa/${MES}/${m!.id}`)
+        .set('Cookie', rh)
+        .send({ indicador: 'manual', nome: 'Indicações', unidade: 'valor', metaEmDinheiro: '100000' })
+    expect((await trocar()).status).toBe(409)
+    expect((await metasDaAna(rh))[0]).toMatchObject({ tipo: 'qtd', metaEmNumero: 10, realizadoEmNumero: 4 })
+
+    await srv()
+      .put(`/v1/metas-de-pessoa/${MES}/${m!.id}/realizado`)
+      .set('Cookie', rh)
+      .send({ realizadoEmNumero: null })
+      .expect(200)
+    await trocar().expect(200)
+    expect((await metasDaAna(rh))[0]).toMatchObject({ tipo: 'valor', metaEmDinheiro: '100000' })
+  })
+
+  it('a manual de antes da 0126 é quantidade, e o banco não aceita manual sem unidade', async () => {
+    // A migration preencheu toda manual existente: nenhuma ficou sem unidade.
+    const sem = await migrate.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM metas_de_pessoa WHERE indicador = 'manual' AND unidade_manual IS NULL`,
+    )
+    expect(sem.rows[0]!.n).toBe('0')
+    await expect(
+      migrate.query(
+        `INSERT INTO metas_de_pessoa (clinica_id, ficha_id, mes, indicador, nome, alvo)
+         VALUES ($1, $2, $3, 'manual', 'Sem unidade', 5)`,
+        [clinica, fichaDaAna, MES],
+      ),
+    ).rejects.toThrow(/unidade_manual_so_na_manual/)
+    await expect(
+      migrate.query(
+        `INSERT INTO metas_de_pessoa (clinica_id, ficha_id, mes, indicador, nome, alvo, unidade_manual)
+         VALUES ($1, $2, $3, 'agendamentos', '', 5, 'qtd')`,
+        [clinica, fichaDaAna, MES],
+      ),
+    ).rejects.toThrow(/unidade_manual_so_na_manual/)
+  })
+})

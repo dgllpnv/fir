@@ -186,6 +186,80 @@ describe('relatório 2 — dias ou meses, tipo de atendimento, unidade', () => {
   })
 })
 
+describe('relatório 2 — último atendimento entre duas datas (ADR 2026-12-06)', () => {
+  const entre = (de: string, ate: string, extra: Record<string, unknown> = {}) =>
+    executar('pacientes-sem-atendimento', { ultimoAtendimentoDe: de, ultimoAtendimentoAte: ate, ...extra })
+
+  it('as duas bordas entram, o dia de fora não; com tipo, a régua é o do tipo; mesmas colunas', async () => {
+    await c.migrate.query(`UPDATE pacientes SET ultima_consulta = '2026-01-10' WHERE id = $1`, [c.pacientes['ana']])
+    await tarefa({ tipo: 'Procedimento realizado', prazo: '2026-05-01', pacienteId: c.pacientes['bruna']!, status: 'concluida', concluidaEm: '2026-05-01T15:00:00Z' })
+    await tarefa({ tipo: 'Consulta realizada', prazo: '2026-10-20', pacienteId: c.pacientes['bruna']!, status: 'concluida', concluidaEm: '2026-10-20T15:00:00Z' })
+
+    const bordas = await entre('2026-01-10', '2026-10-20')
+    expect(bordas.statusCode, bordas.text).toBe(200)
+    expect(nomes(bordas.body.linhas)).toEqual(['Ana Lúcia Souza', 'Bruna Martins'])
+    expect(bordas.body.resumo).toEqual({ pacientes: 2 })
+    expect(bordas.body.cabecalho.filtrosEmTexto).toContain('Último atendimento entre 10/01/2026 e 20/10/2026')
+    expect(nomes((await entre('2026-01-11', '2026-10-19')).body.linhas)).toEqual([])
+    expect(nomes((await entre('2026-01-10', '2026-01-10')).body.linhas)).toEqual(['Ana Lúcia Souza'])
+    // Até hoje (o sábado 24/10 do cenário) é aceito.
+    expect(nomes((await entre('2026-10-20', HOJE)).body.linhas)).toEqual(['Bruna Martins'])
+
+    const doTipo = await entre('2026-05-01', '2026-05-01', { tipo: 'Procedimento realizado' })
+    expect(doTipo.body.linhas).toEqual([
+      { pacienteId: c.pacientes['bruna'], nome: 'Bruna Martins', ultimoAtendimento: '2026-05-01', tipo: 'Procedimento realizado', ltv: '0', tarefaAberta: 'nao' },
+    ])
+    expect(doTipo.body.cabecalho.filtrosEmTexto).toContain('Tipo de atendimento: Procedimento realizado')
+    // A consulta de 20/10 não é do tipo: o procedimento de maio não está no intervalo.
+    expect(nomes((await entre('2026-05-02', HOJE, { tipo: 'Procedimento realizado' })).body.linhas)).toEqual([])
+    expect(nomes((await entre('2026-01-01', HOJE, { unidadeId: c.unidades['pituba'] })).body.linhas)).toEqual(['Bruna Martins'])
+  })
+
+  it('o dia é o civil da clínica: 23h de 31/05 na Bahia é 02h de 01/06 em UTC, e conta em 31/05', async () => {
+    await tarefa({ tipo: 'Procedimento realizado', prazo: '2026-05-31', pacienteId: c.pacientes['ana']!, status: 'concluida', concluidaEm: '2026-06-01T02:00:00Z' })
+    expect(nomes((await entre('2026-05-31', '2026-05-31')).body.linhas)).toEqual(['Ana Lúcia Souza'])
+    expect(nomes((await entre('2026-06-01', '2026-06-01')).body.linhas)).toEqual([])
+    expect(nomes((await entre('2026-05-31', '2026-05-31', { tipo: 'Procedimento realizado' })).body.linhas)).toEqual(['Ana Lúcia Souza'])
+  })
+
+  it('422: modos misturados, uma data só, até antes de de, até depois de hoje, intervalo acima da janela', async () => {
+    expect((await entre('2026-01-01', '2026-02-01', { semAtendimentoHaMeses: 3 })).statusCode).toBe(422)
+    expect((await entre('2026-01-01', '2026-02-01', { semAtendimentoHaDias: 30 })).statusCode).toBe(422)
+    expect((await executar('pacientes-sem-atendimento', { ultimoAtendimentoDe: '2026-01-01' })).statusCode).toBe(422)
+    expect((await executar('pacientes-sem-atendimento', {})).statusCode).toBe(422)
+    expect((await entre('2026-02-01', '2026-01-31')).statusCode).toBe(422)
+    const futuro = await entre('2026-10-01', '2026-10-25')
+    expect(futuro.statusCode).toBe(422)
+    expect(futuro.body.message).toContain('depois de hoje')
+    expect((await entre('2024-10-24', '2026-10-24')).statusCode).toBe(422)
+    expect((await entre('2024-10-25', '2026-10-24')).statusCode).toBe(200)
+  })
+
+  it('o favorito de antes (em meses) continua gravando, voltando e rodando', async () => {
+    await c.migrate.query(`UPDATE pacientes SET ultima_consulta = '2026-01-10' WHERE id = $1`, [c.pacientes['ana']])
+    try {
+      const salvo = await postar(c, '/v1/relatorios/favoritos', { chave: 'pacientes-sem-atendimento', nome: 'Sumidas', filtros: { semAtendimentoHaMeses: 3 } }, 'beatriz')
+      expect(salvo.statusCode, salvo.text).toBe(201)
+      const novo = await postar(
+        c,
+        '/v1/relatorios/favoritos',
+        { chave: 'pacientes-sem-atendimento', nome: 'Entre datas', filtros: { ultimoAtendimentoDe: '2026-01-01', ultimoAtendimentoAte: '2026-03-31' } },
+        'beatriz',
+      )
+      expect(novo.statusCode, novo.text).toBe(201)
+      const favoritos: { nome: string; filtros: Record<string, unknown> }[] = (await pegar(c, '/v1/relatorios', {}, 'beatriz')).body.favoritos
+      for (const nome of ['Sumidas', 'Entre datas']) {
+        const f = favoritos.find((x) => x.nome === nome)!
+        const r = await executar('pacientes-sem-atendimento', f.filtros)
+        expect(r.statusCode, r.text).toBe(200)
+        expect(nomes(r.body.linhas)).toEqual(['Ana Lúcia Souza'])
+      }
+    } finally {
+      await c.migrate.query('DELETE FROM relatorios_favoritos WHERE clinica_id = $1', [c.clinica])
+    }
+  })
+})
+
 describe('relatório 3 — período, unidade e origem', () => {
   it('com período, o LTV das compras do período; unidade e origem estreitam; 422 na unidade vizinha e no período pela metade', async () => {
     await receber(c.pacientes['ana']!, '2026-01-10T15:00:00Z', 20000)

@@ -114,6 +114,8 @@
 @media (min-width: 900px) { .kd-colunas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .kd-colunas > section { display: grid; gap: 8px; align-content: start; min-width: 0; }
 .kd-colunas h3 { font-family: var(--display); font-size: 18px; font-weight: 600; margin: 0; }
+/* As ações da equipe (ADR 2026-12-06): a linha inteira, acima das duas colunas. */
+.kd-acoes-da-equipe { grid-column: 1 / -1; }
 .kd-coluna-cabeca { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .kd-coluna-cabeca .btn { min-height: 44px; padding: 8px 14px; font-size: 14px; }
 .kd-fonte { display: grid; gap: 8px; justify-items: start; }

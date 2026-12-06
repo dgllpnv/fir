@@ -4,11 +4,16 @@ import {
   INDICADORES,
   INDICADORES_AUTOMATICOS,
   INDICADOR_MANUAL,
+  UNIDADES_DA_META_MANUAL,
+  UNIDADE_MANUAL_PADRAO,
   atingimentoDaMeta,
   ehIndicador,
+  ehUnidadeDaMetaManual,
   mediaDeAtingimento,
+  metaEhDeDinheiro,
   nomeDoIndicador,
   percentualNoPrazo,
+  tipoDaMeta,
   tipoDoIndicador,
 } from './metas-de-pessoa'
 
@@ -85,6 +90,69 @@ describe('a tabela dos indicadores', () => {
 
   it('`tipoDoIndicador` cobre a tabela inteira, sem padrão silencioso', () => {
     for (const i of INDICADORES) expect(tipoDoIndicador(i.chave)).toBe(i.tipo)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A UNIDADE DA META MANUAL (0126)
+// ---------------------------------------------------------------------------
+
+describe('tipoDaMeta — o tipo de UMA meta, num lugar só', () => {
+  it('na manual, o tipo É a unidade escolhida — as três', () => {
+    expect(UNIDADES_DA_META_MANUAL).toEqual(['qtd', 'valor', 'pct'])
+    for (const u of UNIDADES_DA_META_MANUAL) expect(tipoDaMeta(INDICADOR_MANUAL, u)).toBe(u)
+    expect(metaEhDeDinheiro('manual', 'valor')).toBe(true)
+    expect(metaEhDeDinheiro('manual', 'pct')).toBe(false)
+    expect(metaEhDeDinheiro('manual', 'qtd')).toBe(false)
+  })
+
+  it('nas automáticas, o tipo continua vindo da tabela — a unidade não as toca', () => {
+    for (const i of INDICADORES_AUTOMATICOS) {
+      expect(tipoDaMeta(i, null)).toBe(tipoDoIndicador(i))
+      expect(metaEhDeDinheiro(i, null)).toBe(i === 'orc_valor')
+    }
+  })
+
+  it('manual sem unidade e automática COM unidade LANÇAM — não há tipo padrão escondido', () => {
+    expect(() => tipoDaMeta('manual', null)).toThrow(/unidade/)
+    for (const i of INDICADORES_AUTOMATICOS) {
+      for (const u of UNIDADES_DA_META_MANUAL) expect(() => tipoDaMeta(i, u)).toThrow(/automático/)
+    }
+  })
+
+  it('a unidade padrão é a das metas anteriores à 0126: quantidade', () => {
+    expect(UNIDADE_MANUAL_PADRAO).toBe('qtd')
+    expect(tipoDoIndicador('manual')).toBe(UNIDADE_MANUAL_PADRAO)
+  })
+
+  it('`ehUnidadeDaMetaManual` recusa o que não é uma das três', () => {
+    expect(ehUnidadeDaMetaManual('valor')).toBe(true)
+    for (const x of ['reais', 'R$', '', null, 1, undefined]) expect(ehUnidadeDaMetaManual(x)).toBe(false)
+  })
+
+  /**
+   * A MESMA aritmética nas três unidades: o alvo é um inteiro na escala da
+   * unidade, e `atingimentoDaMeta` não sabe nem precisa saber qual é. Provado
+   * em centavos grandes, sem ponto flutuante: o percentual é o inteiro mais
+   * próximo de `realizado / alvo × 100`, meio para cima.
+   */
+  it('o atingimento da manual em R$ é exato em centavos — a mesma função das outras', () => {
+    fc.assert(
+      fc.property(
+        // Até R$ 100 bilhões de realizado: o percentual (que sai em `number`)
+        // fica abaixo de 2^53 mesmo com alvo de 1 centavo.
+        fc.bigInt({ min: 0n, max: 10n ** 13n }),
+        fc.bigInt({ min: 1n, max: 10n ** 15n }),
+        (realizado, alvo) => {
+          const p = atingimentoDaMeta(realizado, alvo)!
+          // |p − 100·r/a| ≤ 1/2  ⇔  |200·r − 2·p·a| ≤ a
+          const d = 200n * realizado - 2n * BigInt(p) * alvo
+          expect(d <= alvo && -d <= alvo).toBe(true)
+          // meio para cima: no empate exato, o de cima
+          if (d === alvo) throw new Error('empate arredondado para baixo')
+        },
+      ),
+    )
   })
 })
 

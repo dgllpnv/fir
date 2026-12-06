@@ -72,7 +72,7 @@ const DINHEIRO_DA_TAREFA = ['valor', 'valorAberto', 'valorOrcamento', 'valorFech
  * Uma constante, e não a dupla repetida seis vezes: a sexta é a que esquece o
  * campo novo.
  */
-const DINHEIRO_DA_META = ['metaEmDinheiro', 'realizadoEmDinheiro'] as const
+const DINHEIRO_DA_META = ['metaEmDinheiro', 'realizadoEmDinheiro', 'observacaoDaMeta'] as const
 
 /** Os três nomes monetários da CAMPANHA — ver a nota no fim da lista. */
 const DINHEIRO_DA_CAMPANHA = ['metaEmDinheiro', 'resultadoEmDinheiro', 'receita'] as const
@@ -756,6 +756,9 @@ export const ROTAS_COM_DINHEIRO: readonly RotaRegistrada[] = [
   // O detalhe do KPI (T6): os grupos da composição e o valor de cada lançamento, só em `emDinheiro`.
   { metodo: 'GET', caminho: '/v1/indicadores/kpis/:id/composicao', camposDeDinheiro: ['emDinheiro'] },
   { metodo: 'GET', caminho: '/v1/indicadores/kpis/:id/lancamentos', camposDeDinheiro: ['emDinheiro'] },
+  // As ações da equipe do KPI (ADR 2026-12-06): cada ação é uma `MetaDePessoa`,
+  // montada pela mesma função da aba Metas — os mesmos três nomes redigidos.
+  { metodo: 'GET', caminho: '/v1/indicadores/kpis/:id/acoes-da-equipe', camposDeDinheiro: DINHEIRO_DA_META },
   /**
    * Relatórios (T8, I-36 a I-41). As linhas levam `valorDaUltimaCompra` e `ltv`
    * (1), `valor` (8) e `custo` (11); o resumo, `emDinheiro` (`ValorNaTela`) e

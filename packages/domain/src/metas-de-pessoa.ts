@@ -51,6 +51,8 @@ const TABELA = [
   { chave: 'recebimentos', nome: 'Recebimentos registrados', tipo: 'qtd' },
   { chave: 'tarefas_prazo', nome: 'Tarefas concluídas no prazo', tipo: 'pct' },
   { chave: 'contagens_prazo', nome: 'Contagens de estoque no prazo', tipo: 'pct' },
+  // `qtd` aqui é a unidade PADRÃO (a das metas anteriores à 0126): a unidade
+  // de cada meta manual é escolhida e mora na linha — ver `tipoDaMeta`.
   { chave: 'manual', nome: 'Outra meta (lançamento manual)', tipo: 'qtd' },
 ] as const satisfies readonly InfoDoIndicador[]
 
@@ -104,6 +106,68 @@ export const nomeDoIndicador = (chave: IndicadorDeMeta): string => POR_CHAVE.get
 /** `valor` é o único de DINHEIRO, e é o que a regra 17 redige. */
 export const indicadorEhDeDinheiro = (chave: IndicadorDeMeta): boolean =>
   tipoDoIndicador(chave) === 'valor'
+
+// ---------------------------------------------------------------------------
+// A UNIDADE DA META MANUAL (migration 0126, ADR 2026-12-06)
+// ---------------------------------------------------------------------------
+
+/**
+ * As três unidades que a gestora escolhe para "Outra meta": quantidade, reais
+ * ou percentual. **As mesmas três escalas dos automáticos** — unidade,
+ * CENTAVOS (regra 1) e ponto percentual (0–100) —, de modo que a coluna
+ * `alvo` continua um inteiro só e `atingimentoDaMeta` serve as três sem
+ * conversão nenhuma.
+ *
+ * O `tipo: 'qtd'` da linha `manual` em `TABELA` passa a ser só a unidade das
+ * metas manuais ANTERIORES à 0126 (todas eram quantidade; a migration as
+ * preencheu com `'qtd'`). Quem quer o tipo de UMA META pergunta a
+ * `tipoDaMeta`, nunca a `tipoDoIndicador('manual')`.
+ */
+export const UNIDADES_DA_META_MANUAL = ['qtd', 'valor', 'pct'] as const satisfies readonly TipoDeIndicador[]
+
+/** A unidade das metas manuais que nasceram antes de existir a escolha. */
+export const UNIDADE_MANUAL_PADRAO: TipoDeIndicador = 'qtd'
+
+/** Teto do alvo em ponto percentual — automático ou manual. */
+export const MAX_PERCENTUAL_DA_META = 100
+
+/** Teto da "Observação / premiação" da meta, em caracteres. */
+export const MAX_OBSERVACAO_DA_META = 280
+
+/**
+ * **O TIPO DE UMA META — a regra, num lugar só.**
+ *
+ * Automática: o tipo vem do indicador (`TABELA`), e `unidadeManual` tem de ser
+ * `null`. Manual: o tipo É a unidade que a gestora escolheu, e ela tem de
+ * existir. As duas violações LANÇAM — não são dado possível: o `CHECK`
+ * `unidade_manual_so_na_manual` da 0126 as recusa no banco, e o contrato na
+ * borda. Devolver um tipo "padrão" esconderia uma meta em reais atrás de uma
+ * escala de quantidade, e é a redação (regra 17) que decide por esse tipo.
+ */
+export function tipoDaMeta(
+  indicador: IndicadorDeMeta,
+  unidadeManual: TipoDeIndicador | null,
+): TipoDeIndicador {
+  if (indicador !== INDICADOR_MANUAL) {
+    if (unidadeManual !== null) {
+      throw new Error(`tipoDaMeta: "${indicador}" é automático e não tem unidade escolhida`)
+    }
+    return tipoDoIndicador(indicador)
+  }
+  if (unidadeManual === null) {
+    throw new Error('tipoDaMeta: a meta manual precisa de unidade')
+  }
+  return unidadeManual
+}
+
+/** A meta é em REAIS — e é isso que exige `valores` para escrever (achado F3). */
+export const metaEhDeDinheiro = (
+  indicador: IndicadorDeMeta,
+  unidadeManual: TipoDeIndicador | null,
+): boolean => tipoDaMeta(indicador, unidadeManual) === 'valor'
+
+export const ehUnidadeDaMetaManual = (x: unknown): x is TipoDeIndicador =>
+  typeof x === 'string' && (UNIDADES_DA_META_MANUAL as readonly string[]).includes(x)
 
 /** Quantas metas uma pessoa pode ter num mês. Mais que isso não é meta. */
 export const MAX_METAS_POR_PESSOA_NO_MES = 12

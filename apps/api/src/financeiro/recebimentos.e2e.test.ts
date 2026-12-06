@@ -224,23 +224,14 @@ describe('a regra 3 — cada pagamento conta uma vez', () => {
   })
 
   it('ORÇAMENTO NÃO É RECEITA: a receita do mês soma `recebimentos`, nunca `tarefas`', async () => {
+    // Pela rota do orçamento direto: a genérica recusa este tipo (ADR 2026-12-06).
     const orc = await postar(
       c,
-      '/v1/tarefas',
-      {
-        vinculo: 'paciente',
-        responsavelId: c.pessoas['beatriz'],
-        descricao: 'Orçamento da Ana',
-        pacienteId: c.pacientes['ana'],
-        tipo: 'Orçamento enviado',
-        quando: { modo: 'agendada', prazo: HOJE },
-      },
+      '/v1/tarefas/orcamentos',
+      { pacienteId: c.pacientes['ana'], valor: '320000' },
       'beatriz',
     )
-    expect(orc.statusCode).toBe(201)
-    await c.migrate.query(`UPDATE tarefas SET valor_orcamento = 320000 WHERE id = $1`, [
-      orc.body.tarefa.id,
-    ])
+    expect(orc.statusCode, JSON.stringify(orc.body)).toBe(201)
     expect(await receitaDoMes()).toBe(0n)
     expect(await receitaDoDia(c)).toBe(0n)
   })

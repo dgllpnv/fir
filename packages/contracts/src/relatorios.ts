@@ -242,21 +242,55 @@ const CamposDoPeriodo = z.object({ de: DiaCivil, ate: DiaCivil }).strict()
 export const DIAS_MAXIMOS_SEM_ATENDIMENTO = 730
 
 /**
- * Relatório 2. Há quanto tempo em MESES ou em DIAS, um dos dois (1.8). Com
- * `tipo`, a régua é o último atendimento CONCLUÍDO daquele tipo, e quem nunca
- * teve um não entra; sem ele, o movimento da lista.
+ * Relatório 2. Um de três modos, e só um: há quantos MESES, há quantos DIAS
+ * (1.8), ou o último atendimento ENTRE `ultimoAtendimentoDe` e
+ * `ultimoAtendimentoAte` (dias civis da clínica, inclusivos; ADR
+ * 2026-12-06-sem-atendimento-entre-datas). O intervalo tem a janela máxima
+ * dos períodos (C13), a mesma régua dos 24 meses do modo em meses; "até
+ * depois de hoje" é 422 no servidor, que é quem sabe o dia de hoje.
+ *
+ * Com `tipo`, a régua é o último atendimento CONCLUÍDO daquele tipo, e quem
+ * nunca teve um não entra; sem ele, o movimento da lista.
  */
 export const FiltrosPacientesSemAtendimento = z
   .object({
     semAtendimentoHaMeses: z.number().int().min(1).max(JANELA_MAXIMA_EM_MESES).optional(),
     semAtendimentoHaDias: z.number().int().min(1).max(DIAS_MAXIMOS_SEM_ATENDIMENTO).optional(),
+    ultimoAtendimentoDe: DiaCivil.optional(),
+    ultimoAtendimentoAte: DiaCivil.optional(),
     tipo: z.enum(TIPOS_DE_ATENDIMENTO_DO_FILTRO).optional(),
     unidadeId: Uuid.optional(),
   })
   .strict()
   .superRefine((f, ctx) => {
-    if ((f.semAtendimentoHaMeses === undefined) === (f.semAtendimentoHaDias === undefined)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['semAtendimentoHaMeses'], message: 'Informe há quantos meses ou há quantos dias, um dos dois.' })
+    const comIntervalo = f.ultimoAtendimentoDe !== undefined || f.ultimoAtendimentoAte !== undefined
+    const modos = [f.semAtendimentoHaMeses !== undefined, f.semAtendimentoHaDias !== undefined, comIntervalo].filter(Boolean).length
+    if (modos !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['semAtendimentoHaMeses'],
+        message: 'Informe há quantos meses, há quantos dias ou o intervalo do último atendimento — um dos três.',
+      })
+      return
+    }
+    if (!comIntervalo) return
+    if (f.ultimoAtendimentoDe === undefined || f.ultimoAtendimentoAte === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [f.ultimoAtendimentoDe === undefined ? 'ultimoAtendimentoDe' : 'ultimoAtendimentoAte'],
+        message: 'Informe as duas datas do último atendimento.',
+      })
+      return
+    }
+    // As mesmas duas regras de `comPeriodo`, com o caminho deste campo.
+    if (f.ultimoAtendimentoAte < f.ultimoAtendimentoDe) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ultimoAtendimentoAte'], message: 'A data final não pode ser anterior à inicial.' })
+    } else if (f.ultimoAtendimentoAte >= somarMeses(f.ultimoAtendimentoDe, JANELA_MAXIMA_EM_MESES)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ultimoAtendimentoAte'],
+        message: `O intervalo pode ter no máximo ${JANELA_MAXIMA_EM_MESES} meses.`,
+      })
     }
   })
 

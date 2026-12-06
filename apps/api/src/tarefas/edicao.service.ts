@@ -1,4 +1,11 @@
-import type { EditarTarefa, ExclusaoDeTarefa, PrevisaoDeExclusao, TarefasAfetadas } from '@fir/contracts'
+import {
+  type EditarTarefa,
+  type ExclusaoDeTarefa,
+  nasceNaJornada,
+  ORCAMENTO_PELA_ROTA_PROPRIA,
+  type PrevisaoDeExclusao,
+  type TarefasAfetadas,
+} from '@fir/contracts'
 import {
   diaCivil,
   ehOk,
@@ -19,6 +26,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common'
 import type pg from 'pg'
 import type { Ator } from '../banco/ator'
@@ -163,6 +171,13 @@ export class EdicaoDeTarefasService {
     return this.banco.naClinica(clinicaId, ator, async (c) => {
       const t = await carregar(c, clinicaId, id)
       exigirAutorizacao(podeEditar(t, await comGrupos(c, clinicaId, autor)))
+      // Virar "Orçamento enviado" por edição dá a mesma tarefa solta que o
+      // `POST /v1/tarefas` recusa: sem etapa, sem valor, fora da Jornada
+      // (ADR 2026-12-06-orcamento-pela-nova-tarefa). Manter o tipo que já é
+      // orçamento continua livre.
+      if (dados.tipo !== undefined && dados.tipo !== t.tipo && nasceNaJornada(dados.tipo)) {
+        throw new UnprocessableEntityException(ORCAMENTO_PELA_ROTA_PROPRIA)
+      }
       // A tarefa "Lançar [KPI]": prazo e descrição são do KPI, e o responsável passa por `podeLancar` (T3).
       await exigirEdicaoDeLancamento(c, clinicaId, id, dados)
 

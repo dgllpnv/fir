@@ -24,7 +24,8 @@ import {
   resumoDasPartes,
   tetoEfetivo,
 } from '@/lib/partes-do-pagamento'
-import { diaEmTexto } from '@/lib/formato'
+import { diaCurto, diaEmTexto, somarDiasNaTela } from '@/lib/formato'
+import { ICONE_ANTERIOR, ICONE_PROXIMO } from '@/lib/icones'
 import { CampoDeMotivoDeSuporte, useEhSuporte } from './campo-de-motivo-de-suporte'
 import { corpoComMotivo, validarMotivoDeSuporte } from '@/lib/motivo-de-suporte'
 import { CampoDeCampanha, useSugestaoDeCampanha } from './campo-de-campanha'
@@ -80,6 +81,25 @@ const REFERENCIAS = [
 
 type Referencia = (typeof REFERENCIAS)[number]['k']
 
+/**
+ * O título da lista: "de hoje", ou o dia em `dd/mm` (com o ano quando não é
+ * o ano de hoje). `hoje` vem do servidor — o relógio do navegador não decide.
+ */
+export function tituloDaLista(dia: string, hoje: string): string {
+  if (dia === hoje) return 'Recebimentos de hoje'
+  return `Recebimentos de ${dia.slice(0, 4) === hoje.slice(0, 4) ? diaCurto(dia) : diaEmTexto(dia)}`
+}
+
+/**
+ * O dia que a lista passa a mostrar, a partir do que o seletor pediu.
+ * Nunca depois de `hoje` (o servidor recusa com 422 de qualquer jeito); um
+ * campo apagado ou incompleto mantém o dia atual.
+ */
+export function diaPedido(pedido: string, atual: string, hoje: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(pedido)) return atual
+  return pedido > hoje ? hoje : pedido
+}
+
 export function TelaRecebimentos({
   hoje,
   mes,
@@ -122,7 +142,10 @@ export function TelaRecebimentos({
   const requisicaoId = useMemo(() => crypto.randomUUID(), [troca])
 
   const meta = useDados<PercentualDaMeta>(`v1/metas/${mes}/percentual`)
-  const doDia = useDados<ListaDeRecebimentos>(`v1/recebimentos${consultaEmTexto({ dia: hoje })}`)
+  // O dia da LISTA (pedido da cliente, ADR 2026-12-06): um dia só, nunca um
+  // período — período é o Relatório 8, que exige `finmes`.
+  const [diaVisto, setDiaVisto] = useState(hoje)
+  const doDia = useDados<ListaDeRecebimentos>(`v1/recebimentos${consultaEmTexto({ dia: diaVisto })}`)
   const recentes = useDados<ListaDeRecebimentos>(
     paciente === null
       ? null
@@ -242,10 +265,14 @@ export function TelaRecebimentos({
       // Acima da dívida o servidor registra só o que quita; a tela diz isso em vez de calar.
       const registrado =
         typeof gravado?.valor === 'string' && /^\d+$/.test(gravado.valor) ? BigInt(gravado.valor) : null
+      // A lista fica no dia que a pessoa escolheu ver: trocar de dia sozinha
+      // tira da tela o que ela estava conferindo. Se o lançamento é de outro
+      // dia, o aviso diz onde ele está.
+      const ondeEsta = em === diaVisto ? '' : ` Ele está nos ${tituloDaLista(em, hoje).toLowerCase()}.`
       setRecado(
-        registrado !== null && registrado < emCentavos
+        (registrado !== null && registrado < emCentavos
           ? `Recebimento registrado: ${formatarDinheiro(registrado)}, o que quitava a dívida. O que passou disso não foi lançado.`
-          : 'Recebimento registrado.',
+          : 'Recebimento registrado.') + ondeEsta,
       )
       limpar()
       doDia.recarregar()
@@ -445,12 +472,52 @@ export function TelaRecebimentos({
       </form>
 
       <div className="grupo" style={{ marginTop: 24 }}>
-        <h3>
-          Recebimentos de hoje
+        <h3 className="num">
+          {tituloDaLista(diaVisto, hoje)}
           {doDia.dados === null ? null : (
             <span className="contador">{doDia.dados.itens.length}</span>
           )}
         </h3>
+
+        {/* Um dia só, e nunca depois de hoje. Aritmética de calendário sobre
+            o dia civil que o servidor mandou — sem `new Date()` do navegador. */}
+        <div
+          role="group"
+          aria-label="Escolher o dia dos recebimentos"
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 12 }}
+        >
+          <button
+            type="button"
+            className="iconbtn"
+            aria-label="Dia anterior"
+            onClick={() => setDiaVisto((d) => somarDiasNaTela(d, -1))}
+          >
+            {ICONE_ANTERIOR}
+          </button>
+          <input
+            type="date"
+            className="num"
+            aria-label="Dia dos recebimentos"
+            max={hoje}
+            value={diaVisto}
+            onChange={(e) => setDiaVisto((d) => diaPedido(e.target.value, d, hoje))}
+            style={{ height: 40, minWidth: 0, width: 'auto' }}
+          />
+          <button
+            type="button"
+            className="iconbtn"
+            aria-label="Próximo dia"
+            disabled={diaVisto >= hoje}
+            onClick={() => setDiaVisto((d) => diaPedido(somarDiasNaTela(d, 1), d, hoje))}
+          >
+            {ICONE_PROXIMO}
+          </button>
+          {diaVisto === hoje ? null : (
+            <button type="button" className="btn ghost" onClick={() => setDiaVisto(hoje)}>
+              Hoje
+            </button>
+          )}
+        </div>
 
         {/*
           NÃO existe "Total recebido hoje · Pix R$ 450" aqui, e isso é a regra
@@ -464,7 +531,11 @@ export function TelaRecebimentos({
           <Erro mensagem={doDia.erro} recarregar={doDia.recarregar} />
         ) : doDia.dados === null || doDia.dados.itens.length === 0 ? (
           <Vazio>
-            <p style={{ margin: 0, color: 'var(--ink)' }}>Nenhum recebimento registrado hoje.</p>
+            <p style={{ margin: 0, color: 'var(--ink)' }}>
+              {diaVisto === hoje
+                ? 'Nenhum recebimento registrado hoje.'
+                : 'Nenhum recebimento registrado neste dia.'}
+            </p>
             <p className="nota" style={{ margin: 0 }}>
               Quando a paciente pagar, escolha o nome dela acima e registre. O caixa do dia compara
               o que foi registrado aqui com o que você contar na gaveta.

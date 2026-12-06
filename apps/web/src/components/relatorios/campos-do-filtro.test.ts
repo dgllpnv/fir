@@ -44,6 +44,21 @@ describe('os campos dos filtros da 1.8 (S2) e o contrato', () => {
     })
   })
 
+  it('relatório 2 "último atendimento entre" manda só o par de datas, e o favorito volta no mesmo modo', () => {
+    const c = { ...camposIniciais(HOJE), ultimoAtendimentoEntre: true, emDias: true, de: '2026-06-01', ate: '2026-08-31', tipo: 'Consulta realizada' }
+    const m = paraFiltros('pacientes-sem-atendimento', c)
+    expect(m).toEqual({ filtros: { ultimoAtendimentoDe: '2026-06-01', ultimoAtendimentoAte: '2026-08-31', tipo: 'Consulta realizada' } })
+    if ('erro' in m) throw new Error(m.erro)
+    expect(FILTROS_DOS_RELATORIOS['pacientes-sem-atendimento'].safeParse(m.filtros).success).toBe(true)
+    const volta = deFiltros('pacientes-sem-atendimento', m.filtros, camposIniciais('2025-01-31'))
+    expect(volta).toMatchObject({ ultimoAtendimentoEntre: true, de: '2026-06-01', ate: '2026-08-31', tipo: 'Consulta realizada' })
+    expect(paraFiltros('pacientes-sem-atendimento', volta)).toEqual(m)
+    // O favorito de antes (em meses) volta no modo "há", e não no intervalo.
+    const antigo = deFiltros('pacientes-sem-atendimento', { semAtendimentoHaMeses: 12 }, camposIniciais(HOJE))
+    expect(antigo.ultimoAtendimentoEntre).toBe(false)
+    expect(paraFiltros('pacientes-sem-atendimento', antigo)).toEqual({ filtros: { semAtendimentoHaMeses: 12 } })
+  })
+
   it('os favoritos de antes do relatório 5 voltam à tela e saem no formato novo, que o servidor aceita', () => {
     const antigo = deFiltros('pacientes-por-procedimento', { procedimentoId: ID, incluirEncerrados: true }, camposIniciais(HOJE))
     expect(antigo.procedimentoIds).toEqual([ID])

@@ -1,5 +1,6 @@
 import {
   type ConsultaDeRecebimentos,
+  problemaNaConsultaDeRecebimentos,
   type RecebimentoNaLista,
   type RegistrarRecebimento,
 } from '@fir/contracts'
@@ -18,6 +19,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common'
 import type pg from 'pg'
 import { exigePessoa, type Ator, type PessoaId } from '../banco/ator'
@@ -372,6 +374,10 @@ export class RecebimentosService {
 
   async listar(ctx: Contexto, q: ConsultaDeRecebimentos): Promise<readonly RecebimentoNaLista[]> {
     const hoje = diaCivil(this.relogio.agora(), ctx.fuso)
+    // O contrato não sabe que dia é hoje; o servidor sabe (regra 24). Dia no
+    // futuro, `ate` antes de `de` e janela acima de 31 dias são 422.
+    const problema = problemaNaConsultaDeRecebimentos(q, hoje)
+    if (problema !== null) throw new UnprocessableEntityException(problema)
     // A janela sai do relógio do SERVIDOR, no fuso da clínica (regras 23 e
     // 24). `ultimosDias: 7` inclui hoje, então a borda de baixo é `hoje − 6`.
     const { de, ate } =

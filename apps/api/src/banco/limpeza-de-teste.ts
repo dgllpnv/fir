@@ -354,6 +354,9 @@ const EM_ORDEM_DE_APAGAR = [
   // `tarefas`); a meta aponta para série, KR e KPI; a série para KR e KPI; o KR
   // para OKR e KPI. Todos apontam para `pessoas`. `fotografias_de_kpi` é
   // append-only e sai antes do laço, em `apagarFotografiasDeKpiDeTeste`.
+  // `metas_de_pessoa` vem ANTES de `kpis` desde a 0127 (a ação da equipe
+  // aponta para o KPI) — e continua antes de `fichas_de_pessoa`, lá embaixo.
+  'metas_de_pessoa',
   'metas_de_kpi',
   'series_de_meta',
   'resultados_chave',
@@ -394,9 +397,9 @@ const EM_ORDEM_DE_APAGAR = [
   // A segunda fatia do pessoal (0019). As duas apontam para
   // `fichas_de_pessoa` pela MESMA chave composta `(clinica_id, ficha_id)`, e
   // `conversas_1a1.por_id` aponta para `pessoas` — então as duas vêm antes da
-  // ficha e muito antes de `pessoas`.
+  // ficha e muito antes de `pessoas` (`metas_de_pessoa` subiu para antes de
+  // `kpis`, pela 0127).
   'conversas_1a1',
-  'metas_de_pessoa',
   'fichas_de_pessoa',
   'configuracao_de_pessoal',
   // A agenda externa (0037) aponta para `pessoas` pelo responsável. O vínculo

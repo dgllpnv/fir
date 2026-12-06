@@ -1,17 +1,79 @@
 'use client'
 
 import type { MetaDePessoa } from '@fir/contracts'
+import { MAX_OBSERVACAO_DA_META, type TipoDeIndicador } from '@fir/domain'
 import { formatarDinheiro } from '@fir/ui'
 import { useState } from 'react'
 import { centavosDoTexto, textoDeCentavos } from '@/lib/dinheiro-digitado'
 import { centavos, larguraDaBarra } from '@/lib/financeiro'
 
-/** O corpo de criar OU editar uma meta — o alvo, na escala do indicador. */
+/**
+ * O corpo de criar OU editar uma meta — o alvo, na escala da meta.
+ *
+ * `unidade` só na manual (0126); `observacaoDaMeta` só quando quem edita tem
+ * `valores` — AUSENTE é "não mexer", e é o que impede quem não vê a premiação
+ * de apagá-la ao corrigir o alvo.
+ */
 export type CorpoDaMeta = {
   indicador: MetaDePessoa['indicador']
   nome: string
+  unidade?: TipoDeIndicador
   metaEmNumero: number | null
   metaEmDinheiro: string | null
+  observacaoDaMeta?: string | null
+}
+
+/** O corpo de lançar o resultado da manual: um campo só, na escala da meta. */
+export type CorpoDoRealizado = { realizadoEmNumero: number | null } | { realizadoEmDinheiro: string | null }
+
+/** A linha da meta que é AÇÃO DA EQUIPE de um KPI (0127). */
+export const textoDoIndicadorLigado = (kpiNome: string): string => `Ligada ao indicador ${kpiNome}`
+
+/** O rótulo curto da escala, ao lado do campo. */
+export const rotuloDaEscala = (tipo: TipoDeIndicador): string =>
+  tipo === 'pct' ? '(%)' : tipo === 'valor' ? '(R$)' : '(quantidade)'
+
+/**
+ * O ALVO DIGITADO → os dois campos do corpo, na escala da meta. Puro, e o
+ * mesmo para criar e para editar.
+ *
+ * Reais por `centavosDoTexto` — a ÚNICA leitura de dinheiro digitado do front
+ * (ver `lib/dinheiro-digitado.ts`): "2.000" é dois mil reais, como se digita
+ * no balcão, nunca `Number("2.000") * 100` (que lê "2.000" como 2 e grava
+ * R$ 2,00 — 1000x menor, em silêncio). Quantidade e percentual são INTEIROS:
+ * "7,5" é recusado, não arredondado — 7 ou 8 é a gestora quem decide.
+ */
+export function alvoDigitado(
+  tipo: TipoDeIndicador,
+  texto: string,
+): { metaEmDinheiro: string | null; metaEmNumero: number | null } | { erro: string } {
+  if (tipo === 'valor') {
+    const c = centavosDoTexto(texto)
+    if (c === null || c <= 0n) return { erro: 'Informe a meta em reais — um valor maior que zero.' }
+    return { metaEmDinheiro: String(c), metaEmNumero: null }
+  }
+  const t = texto.trim()
+  if (!/^\d+$/.test(t) || Number(t) <= 0) return { erro: 'Informe a meta — um número inteiro maior que zero.' }
+  const n = Number(t)
+  if (tipo === 'pct' && n > 100) return { erro: 'A meta de percentual vai até 100%.' }
+  return { metaEmDinheiro: null, metaEmNumero: n }
+}
+
+/**
+ * O RESULTADO DIGITADO na manual → o corpo. Vazio LIMPA (`null`), e o campo
+ * de `null` é o da escala da meta — o servidor recusa o outro (422).
+ */
+export function realizadoDigitado(tipo: TipoDeIndicador, texto: string): CorpoDoRealizado | { erro: string } {
+  const t = texto.trim()
+  if (tipo === 'valor') {
+    if (t === '') return { realizadoEmDinheiro: null }
+    const c = centavosDoTexto(t)
+    if (c === null || c < 0n) return { erro: 'Informe o resultado em reais.' }
+    return { realizadoEmDinheiro: String(c) }
+  }
+  if (t === '') return { realizadoEmNumero: null }
+  if (!/^\d+$/.test(t)) return { erro: 'Informe o resultado — um número inteiro.' }
+  return { realizadoEmNumero: Number(t) }
 }
 
 /**
@@ -47,13 +109,26 @@ export function MetaDoMes({
   aoRemover,
   aoEditar,
   salvando,
+  podeValores = false,
+  mostrarIndicador = true,
 }: {
   meta: MetaDePessoa
+  /**
+   * "Ligada ao indicador …" — `false` dentro do próprio detalhe do KPI, onde
+   * dizer o nome do indicador em cada ação seria repetir o título da tela.
+   */
+  mostrarIndicador?: boolean
   /** `undefined` = somente leitura (é *Minhas metas*). */
-  aoLancar?: (valor: number | null) => void
+  aoLancar?: (corpo: CorpoDoRealizado) => void
   aoRemover?: () => void
   aoEditar?: (corpo: CorpoDaMeta) => void
   salvando?: boolean
+  /**
+   * `temPerm(…, 'valores')` — só para OFERECER os campos que a API recusaria
+   * (403): reais na unidade da manual e a observação/premiação. Não esconde
+   * nada: o que é redigido já chegou `null` do servidor.
+   */
+  podeValores?: boolean
 }) {
   const [editando, setEditando] = useState(false)
   /**
@@ -84,6 +159,23 @@ export function MetaDoMes({
             {meta.automatica ? 'calculada pela ferramenta' : 'lançamento manual'} ·{' '}
             {dinheiroOculto ? 'meta em reais, que seu perfil não mostra' : `meta ${alvo}`}
           </span>
+          {/* A observação / premiação: chega `null` para quem não tem
+              `valores` (redigida no servidor), e aí simplesmente não há linha. */}
+          {meta.observacaoDaMeta === null ? null : (
+            // `overflowWrap: anywhere`: um texto colado sem espaço (um link) não
+            // pode empurrar a 390 px para o lado.
+            <span style={{ fontSize: 12, overflowWrap: 'anywhere' }}>
+              <span className="muted">Premiação:</span> {meta.observacaoDaMeta}
+            </span>
+          )}
+          {/* A AÇÃO DA EQUIPE (0127): a meta serve a um KPI. `kpiNome` chega
+              `null` quando não há vínculo, o KPI foi arquivado ou quem lê não
+              o vê — o servidor decide, a tela só desenha. */}
+          {mostrarIndicador && meta.kpiNome !== null ? (
+            <span className="muted" style={{ overflowWrap: 'anywhere' }}>
+              {textoDoIndicadorLigado(meta.kpiNome)}
+            </span>
+          ) : null}
         </div>
         <div className="meta-de-pessoa-valor">
           <b className="num">{feito}</b>
@@ -108,6 +200,7 @@ export function MetaDoMes({
       {editando && aoEditar !== undefined ? (
         <EditarAlvo
           meta={meta}
+          podeValores={podeValores}
           aoSalvar={(corpo) => {
             aoEditar(corpo)
             setEditando(false)
@@ -125,12 +218,11 @@ export function MetaDoMes({
             protótipo o campo aparece em todas, a gravação "dá certo", e a
             leitura ignora o número — a gestora digita e acha que lançou.
           */}
-          {meta.automatica || aoLancar === undefined ? null : (
-            <LancarResultado
-              atual={meta.realizadoEmNumero}
-              aoLancar={aoLancar}
-              salvando={salvando === true}
-            />
+          {/* Na manual em reais sem `valores`, lançar também some: o servidor
+              recusa (403) — com o resultado escolhido, o percentual entregaria
+              o alvo. */}
+          {meta.automatica || aoLancar === undefined || dinheiroOculto ? null : (
+            <LancarResultado meta={meta} aoLancar={aoLancar} salvando={salvando === true} />
           )}
           {/*
             **Editar some quando o valor foi redigido** (regra 17): sem
@@ -168,25 +260,29 @@ export function MetaDoMes({
 /** O formulário inline de editar o alvo — mesma escala e regras da criação. */
 function EditarAlvo({
   meta,
+  podeValores,
   aoSalvar,
   aoCancelar,
   salvando,
 }: {
   meta: MetaDePessoa
+  podeValores: boolean
   aoSalvar: (corpo: CorpoDaMeta) => void
   aoCancelar: () => void
   salvando: boolean
 }) {
   const manual = meta.indicador === 'manual'
   const [nome, setNome] = useState(meta.nome)
-  const [valor, setValor] = useState(
-    meta.tipo === 'valor'
-      ? meta.metaEmDinheiro === null
-        ? ''
-        : textoDeCentavos(BigInt(meta.metaEmDinheiro))
-      : String(meta.metaEmNumero ?? ''),
-  )
+  const [unidade, setUnidade] = useState<TipoDeIndicador>(meta.tipo)
+  const [valor, setValor] = useState(textoDoAlvo(meta))
+  const [observacao, setObservacao] = useState(meta.observacaoDaMeta ?? '')
   const [erro, setErro] = useState<string | null>(null)
+  // A escala do campo: a escolhida (manual) ou a do indicador.
+  const tipo: TipoDeIndicador = manual ? unidade : meta.tipo
+  // A unidade só troca ANTES do lançamento (a API dá 409 depois): o
+  // resultado lançado está na escala antiga.
+  const unidadeTravada =
+    meta.realizadoEmNumero !== null || meta.realizadoEmDinheiro !== null
 
   return (
     <form
@@ -194,34 +290,17 @@ function EditarAlvo({
       onSubmit={(e) => {
         e.preventDefault()
         setErro(null)
-        if (meta.tipo === 'valor') {
-          // `centavosDoTexto` — a ÚNICA leitura de dinheiro digitado do front
-          // (ver `lib/dinheiro-digitado.ts`): "2.000" é dois mil reais, como
-          // se digita no balcão, nunca `Number("2.000") * 100` (que lê "2.000"
-          // como 2 e grava R$ 2,00 — 1000x menor, em silêncio).
-          const valorEmCentavos = centavosDoTexto(valor)
-          if (valorEmCentavos === null || valorEmCentavos <= 0n) {
-            setErro('Informe a meta em reais — um valor maior que zero.')
-            return
-          }
-          aoSalvar({
-            indicador: meta.indicador,
-            nome: manual ? nome.trim() : '',
-            metaEmDinheiro: String(valorEmCentavos),
-            metaEmNumero: null,
-          })
-          return
-        }
-        const n = Number(valor.replace(',', '.'))
-        if (!Number.isFinite(n) || n <= 0) {
-          setErro('Informe a meta — um número maior que zero.')
+        const alvo = alvoDigitado(tipo, valor)
+        if ('erro' in alvo) {
+          setErro(alvo.erro)
           return
         }
         aoSalvar({
           indicador: meta.indicador,
           nome: manual ? nome.trim() : '',
-          metaEmDinheiro: null,
-          metaEmNumero: Math.round(n),
+          ...(manual ? { unidade } : {}),
+          ...alvo,
+          ...(podeValores ? { observacaoDaMeta: observacao.trim() === '' ? null : observacao.trim() } : {}),
         })
       }}
     >
@@ -236,18 +315,29 @@ function EditarAlvo({
           />
         </label>
       ) : null}
+      {manual ? (
+        <CampoDaUnidade
+          unidade={unidade}
+          podeValores={podeValores}
+          travada={unidadeTravada}
+          aoMudar={(u) => {
+            setUnidade(u)
+            setValor('')
+          }}
+        />
+      ) : null}
       <label className="campo">
-        Meta{' '}
-        <small>{meta.tipo === 'pct' ? '(%)' : meta.tipo === 'valor' ? '(R$)' : '(quantidade)'}</small>
+        Meta <small>{rotuloDaEscala(tipo)}</small>
         <input
           value={valor}
           onChange={(e) => setValor(e.target.value)}
           type="text"
-          inputMode="decimal"
+          inputMode={tipo === 'valor' ? 'decimal' : 'numeric'}
           className="num"
           required
         />
       </label>
+      {podeValores ? <CampoDaObservacao valor={observacao} aoMudar={setObservacao} /> : null}
       {erro === null ? null : (
         <p className="campo erro" role="alert">
           {erro}
@@ -265,41 +355,122 @@ function EditarAlvo({
   )
 }
 
+/** O alvo atual no texto do campo, para reabrir a edição. */
+function textoDoAlvo(meta: MetaDePessoa): string {
+  if (meta.tipo === 'valor') {
+    return meta.metaEmDinheiro === null ? '' : textoDeCentavos(BigInt(meta.metaEmDinheiro))
+  }
+  return String(meta.metaEmNumero ?? '')
+}
+
+/**
+ * A UNIDADE DA META MANUAL (0126): quantidade, reais ou percentual. Reais só
+ * aparece com `valores` — quem escolhe o alvo em R$ lê o valor no percentual,
+ * e a API recusa (403, achado F3).
+ */
+export function CampoDaUnidade({
+  unidade,
+  podeValores,
+  travada = false,
+  aoMudar,
+}: {
+  unidade: TipoDeIndicador
+  podeValores: boolean
+  travada?: boolean
+  aoMudar: (u: TipoDeIndicador) => void
+}) {
+  return (
+    <label className="campo">
+      Unidade
+      <select
+        value={unidade}
+        onChange={(e) => aoMudar(e.target.value as TipoDeIndicador)}
+        disabled={travada}
+      >
+        <option value="qtd">Quantidade</option>
+        {podeValores || unidade === 'valor' ? <option value="valor">Valor (R$)</option> : null}
+        <option value="pct">Percentual</option>
+      </select>
+      {travada ? (
+        <small className="muted">Já há resultado lançado — limpe-o para trocar a unidade.</small>
+      ) : null}
+    </label>
+  )
+}
+
+/**
+ * A **"Observação / premiação"** — opcional, até 280, com o contador. Só é
+ * oferecida a quem tem `valores`: premiação é remuneração, e a API a redige
+ * (e recusa a escrita, 403) para quem não tem.
+ */
+export function CampoDaObservacao({ valor, aoMudar }: { valor: string; aoMudar: (v: string) => void }) {
+  return (
+    <label className="campo">
+      Observação / premiação <small className="muted">(opcional)</small>
+      <textarea
+        value={valor}
+        onChange={(e) => aoMudar(e.target.value)}
+        maxLength={MAX_OBSERVACAO_DA_META}
+        rows={2}
+        placeholder="Ex.: premiação se a meta for atingida"
+      />
+      <small className="muted num" aria-live="polite">
+        {valor.length}/{MAX_OBSERVACAO_DA_META}
+      </small>
+    </label>
+  )
+}
+
 /**
  * O campo de resultado da meta manual. **Vazio LIMPA o lançamento.**
  *
  * Zero é um resultado declarado como zero, e vazio é "ainda não lancei" — os
  * dois não são a mesma coisa, e é por isso que o corpo manda `null` e não `0`.
  * Medido no protótipo: `realizado: 0` devolve `0`, `realizado: ''` devolve
- * `null`.
+ * `null`. Na manual em reais o campo é dinheiro (0126), lido por
+ * `centavosDoTexto`.
  */
 function LancarResultado({
-  atual,
+  meta,
   aoLancar,
   salvando,
 }: {
-  atual: number | null
-  aoLancar: (valor: number | null) => void
+  meta: MetaDePessoa
+  aoLancar: (corpo: CorpoDoRealizado) => void
   salvando: boolean
 }) {
+  const [erro, setErro] = useState<string | null>(null)
+  const atual =
+    meta.tipo === 'valor'
+      ? meta.realizadoEmDinheiro === null
+        ? ''
+        : textoDeCentavos(BigInt(meta.realizadoEmDinheiro))
+      : meta.realizadoEmNumero === null
+        ? ''
+        : String(meta.realizadoEmNumero)
   return (
     <form
       className="meta-de-pessoa-lancar"
       onSubmit={(e) => {
         e.preventDefault()
+        setErro(null)
         const campo = new FormData(e.currentTarget).get('resultado')
-        const texto = String(campo ?? '').trim()
-        aoLancar(texto === '' ? null : Number(texto))
+        const corpo = realizadoDigitado(meta.tipo, String(campo ?? ''))
+        if ('erro' in corpo) {
+          setErro(corpo.erro)
+          return
+        }
+        aoLancar(corpo)
       }}
     >
       <label className="campo">
-        <span className="rotulo-curto">Realizado</span>
+        <span className="rotulo-curto">Realizado {meta.tipo === 'qtd' ? '' : rotuloDaEscala(meta.tipo)}</span>
         <input
           name="resultado"
           type="text"
-          inputMode="numeric"
+          inputMode={meta.tipo === 'valor' ? 'decimal' : 'numeric'}
           className="num"
-          defaultValue={atual === null ? '' : String(atual)}
+          defaultValue={atual}
           placeholder="—"
           aria-label="Resultado realizado"
         />
@@ -307,6 +478,11 @@ function LancarResultado({
       <button type="submit" className="link" disabled={salvando}>
         Salvar
       </button>
+      {erro === null ? null : (
+        <p className="campo erro" role="alert">
+          {erro}
+        </p>
+      )}
     </form>
   )
 }

@@ -7,6 +7,7 @@ import { EquipeService } from './equipe.service'
 import { GruposDaEquipeController } from './grupos-da-equipe.controller'
 import { GruposDaEquipeService } from './grupos-da-equipe.service'
 import {
+  AcoesDaEquipeController,
   ConversasController,
   MetasDePessoaController,
   MinhasMetasController,
@@ -47,6 +48,9 @@ import { PessoasService } from './pessoas.service'
     MetasDePessoaController,
     MinhasMetasController,
     ConversasController,
+    // As ações da equipe do detalhe do KPI (ADR 2026-12-06): `MetaDePessoa`
+    // montada pelo MESMO serviço da aba Metas, sob `/v1/indicadores`.
+    AcoesDaEquipeController,
     GruposDaEquipeController,
   ],
   providers: [

@@ -46,6 +46,8 @@ export type Campos = {
   readonly origem: string
   /** Relatório 2: "há quanto tempo" em meses ou em dias. */
   readonly emDias: boolean
+  /** Relatório 2: o último atendimento entre De e Até (o par `de`/`ate`), no lugar de "há quanto tempo". */
+  readonly ultimoAtendimentoEntre: boolean
   readonly dias: string
   /** Relatório 2: o tipo de atendimento; relatório 8: o tipo do recebimento; 15: o da tarefa. */
   readonly tipo: string
@@ -101,6 +103,7 @@ export function camposIniciais(hoje: string): Campos {
     unidadeId: '',
     origem: '',
     emDias: false,
+    ultimoAtendimentoEntre: false,
     dias: '30',
     tipo: '',
     comPeriodo: false,
@@ -160,7 +163,10 @@ export function paraFiltros(chave: ChaveDeRelatorio, c: Campos): FiltrosMontados
     }
     case 'pacientes-sem-atendimento': {
       const f: Record<string, unknown> = {}
-      if (c.emDias) {
+      if (c.ultimoAtendimentoEntre) {
+        f['ultimoAtendimentoDe'] = c.de
+        f['ultimoAtendimentoAte'] = c.ate
+      } else if (c.emDias) {
         const dias = inteiro(c.dias, 1, DIAS_MAXIMOS_SEM_ATENDIMENTO)
         if (dias === null) return { erro: `Informe há quantos dias, de 1 a ${DIAS_MAXIMOS_SEM_ATENDIMENTO}.` }
         f['semAtendimentoHaDias'] = dias
@@ -307,6 +313,9 @@ export function deFiltros(chave: ChaveDeRelatorio, f: Readonly<Record<string, un
     case 'pacientes-sem-atendimento':
       return {
         ...base,
+        ultimoAtendimentoEntre: typeof f['ultimoAtendimentoDe'] === 'string',
+        de: texto(f['ultimoAtendimentoDe']) || base.de,
+        ate: texto(f['ultimoAtendimentoAte']) || base.ate,
         emDias: typeof f['semAtendimentoHaDias'] === 'number',
         meses: numero(f['semAtendimentoHaMeses'], base.meses),
         dias: numero(f['semAtendimentoHaDias'], base.dias),

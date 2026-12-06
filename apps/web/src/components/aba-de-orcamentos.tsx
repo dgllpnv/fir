@@ -1,15 +1,11 @@
 'use client'
 
-import type {
-  OrcamentoDoPaciente,
-  RespostaDeOrcamentosDoPaciente,
-  TarefasAfetadas,
-} from '@fir/contracts'
+import type { OrcamentoDoPaciente, RespostaDeOrcamentosDoPaciente } from '@fir/contracts'
 import { formatarDinheiro } from '@fir/ui'
 import { useState } from 'react'
-import { chamar } from '@/lib/api'
 import { useDados } from '@/lib/dados'
 import { FormularioDeNovoOrcamento } from './jornada/faixa-da-jornada'
+import { criarOrcamentoDireto } from './orcamento-direto'
 import { diaCurto, diaEmTexto, plural } from '@/lib/formato'
 import {
   fechouXdeY,
@@ -59,12 +55,7 @@ export function AbaDeOrcamentos({
           podeValores={podeValores}
           aoFechar={() => setNovo(false)}
           aoSalvar={async (corpo) => {
-            // O formulário é o do cartão, e manda a ação; esta rota não a recebe.
-            const { acao: _acao, ...campos } = corpo
-            const r = await chamar<TarefasAfetadas>('v1/tarefas/orcamentos', {
-              method: 'POST',
-              body: JSON.stringify({ pacienteId, ...campos }),
-            })
+            const r = await criarOrcamentoDireto(pacienteId, corpo)
             setNovo(false)
             recarregar()
             aoCriar(r.tarefa.id)

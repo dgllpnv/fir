@@ -61,9 +61,8 @@ export async function pacientesSemAtendimento(
   ctx: ContextoDaConsulta,
   f: FiltrosDoRelatorio<'pacientes-sem-atendimento'>,
 ): Promise<SaidaDaConsulta<Linha<typeof LinhaPacientesSemAtendimento>, z.input<typeof ResumoDePacientes>>> {
-  const dias = f.semAtendimentoHaDias
-  const corte = dias !== undefined ? somarDias(ctx.hoje, -dias) : somarMeses(ctx.hoje, -(f.semAtendimentoHaMeses ?? 0))
-  const filtrosEmTexto = [`Sem atendimento há ${dias !== undefined ? `${dias} ${dias === 1 ? 'dia' : 'dias'}` : meses(f.semAtendimentoHaMeses ?? 0)}`]
+  const { entra, texto } = reguaSemAtendimento(f, ctx.hoje)
+  const filtrosEmTexto = [texto]
   if (f.tipo !== undefined) filtrosEmTexto.push(`Tipo de atendimento: ${f.tipo}`)
   const recorte = await pacientesDoRecorte(c, ctx, { unidadeId: f.unidadeId }, filtrosEmTexto)
   const base = (await movimentosDosPacientes(c, ctx.clinicaId, ctx.fuso, { comMovimento: true })).filter(
@@ -75,7 +74,7 @@ export async function pacientesSemAtendimento(
   const doTipo = f.tipo === undefined ? null : await ultimoAtendimentoDoTipo(c, ctx, f.tipo)
   const todas = base
     .map((p) => ({ ...p, ultimoAtendimento: doTipo === null ? p.ultimoAtendimento : (doTipo.get(p.pacienteId) ?? null) }))
-    .filter((p): p is typeof p & { ultimoAtendimento: string } => p.ultimoAtendimento !== null && p.ultimoAtendimento < corte)
+    .filter((p): p is typeof p & { ultimoAtendimento: string } => p.ultimoAtendimento !== null && entra(p.ultimoAtendimento))
   // O TIPO do último atendimento: com o filtro, o do filtro; sem ele, o do
   // último atendimento registrado, se for ele o movimento — quando a régua é a
   // "última consulta" do cadastro (mais recente, ou sozinha), não há tipo.
@@ -108,6 +107,30 @@ export async function pacientesSemAtendimento(
     filtrosEmTexto,
     pacienteIds: linhas.map((p) => p.pacienteId),
     optIn: optInDe(ctx),
+  }
+}
+
+/**
+ * A régua do relatório 2, num dos três modos do contrato. O último atendimento
+ * é um DIA civil da clínica, então "entre `de` e `ate`" inclusivo é a janela
+ * semiaberta `[de, ate + 1)` da regra 23, comparada dia a dia.
+ */
+function reguaSemAtendimento(
+  f: FiltrosDoRelatorio<'pacientes-sem-atendimento'>,
+  hoje: string,
+): { entra: (dia: string) => boolean; texto: string } {
+  const { ultimoAtendimentoDe: de, ultimoAtendimentoAte: ate } = f
+  if (de !== undefined && ate !== undefined) {
+    // O contrato não sabe o dia de hoje; quem sabe é o servidor (regra 24).
+    if (ate > hoje) throw new UnprocessableEntityException('A data final do último atendimento não pode ser depois de hoje.')
+    const fim = somarDias(ate, 1)
+    return { entra: (dia) => dia >= de && dia < fim, texto: `Último atendimento entre ${emDataBr(de)} e ${emDataBr(ate)}` }
+  }
+  const dias = f.semAtendimentoHaDias
+  const corte = dias !== undefined ? somarDias(hoje, -dias) : somarMeses(hoje, -(f.semAtendimentoHaMeses ?? 0))
+  return {
+    entra: (dia) => dia < corte,
+    texto: `Sem atendimento há ${dias !== undefined ? `${dias} ${dias === 1 ? 'dia' : 'dias'}` : meses(f.semAtendimentoHaMeses ?? 0)}`,
   }
 }
 

@@ -1,4 +1,6 @@
 import {
+  type AcoesDaEquipe,
+  ConsultaDeAcoesDaEquipe,
   type ConversaSalva,
   type Conversas,
   CopiarMetas,
@@ -26,6 +28,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Req,
 } from '@nestjs/common'
 import { DadoSensivel } from '../auditoria/acesso.decorator'
@@ -191,6 +194,38 @@ export class MinhasMetasController {
 }
 
 /**
+ * **Ações da equipe** no detalhe do KPI (ADR
+ * 2026-12-06-acoes-da-equipe-no-indicador): as metas de pessoa do mês ligadas
+ * ao KPI.
+ *
+ * Mora AQUI, e não em `indicadores/`, porque a resposta é `MetaDePessoa` e
+ * tem de sair da mesma montagem da aba Metas — é isso que faz a redação ser a
+ * mesma. O caminho fica sob `/v1/indicadores` porque é o detalhe do KPI que a
+ * pede, e por isso a matriz de acesso dos indicadores (appsec C4) a cobre:
+ * `@Exige('indicadores')`, e a `permissaoDoValor` do KPI no serviço (404).
+ * Sem `pessoas.gerir`, só as ações de quem pede (ver o serviço).
+ *
+ * A ESCRITA não tem rota própria: criar, editar e desligar é a rota de metas
+ * de sempre (`/v1/metas-de-pessoa/:mes`) com `kpiId` no corpo.
+ */
+@Controller('v1/indicadores/kpis')
+export class AcoesDaEquipeController {
+  constructor(@Inject(MetasService) private readonly metas: MetasService) {}
+
+  @Get(':id/acoes-da-equipe')
+  @Exige('indicadores')
+  async listar(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() q: unknown,
+    @Req() req: RequisicaoComContexto,
+  ): Promise<AcoesDaEquipe> {
+    const consulta = ConsultaDeAcoesDaEquipe.safeParse(q ?? {})
+    if (!consulta.success) throw new BadRequestException('Use o mês no formato aaaa-mm.')
+    return this.metas.acoesDaEquipe(contexto(req), id, consulta.data.mes)
+  }
+}
+
+/**
  * As **conversas 1:1** e as duas rotinas mensais da tela Equipe.
  *
  * `@DadoSensivel` na LEITURA: a conversa 1:1 é avaliação de desempenho de uma
@@ -253,7 +288,13 @@ export class ConversasController {
 function contexto(req: RequisicaoComContexto) {
   // `!` seguro: `SessaoGuard` é global e nenhuma rota daqui é `@Publico()`.
   const c = req.contexto!
-  return { clinicaId: c.clinicaId, ator: c.ator, fuso: c.clinicaFuso, valores: c.pode('valores') }
+  return {
+    clinicaId: c.clinicaId,
+    ator: c.ator,
+    fuso: c.clinicaFuso,
+    valores: c.pode('valores'),
+    pode: c.pode,
+  }
 }
 
 /**

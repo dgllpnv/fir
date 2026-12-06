@@ -25,7 +25,7 @@ import {
   SITUACOES_DO_ORCAMENTO_NO_RELATORIO,
   TIPOS_DE_ATENDIMENTO_DO_FILTRO,
 } from '@fir/contracts'
-import { CATEGORIAS_DESP, TIPOS } from '@fir/domain'
+import { CATEGORIAS_DESP, somarMeses, TIPOS } from '@fir/domain'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { useDados } from '@/lib/dados'
 import { type Campos, SITUACOES_DO_PROGRAMA_NA_TELA, temMaisOpcoesEmUso } from './campos-do-filtro'
@@ -96,8 +96,11 @@ export function FiltrosDoRelatorio({
   erro,
   comValores,
   podeJornada,
+  hoje,
 }: {
   chave: ChaveDeRelatorio
+  /** O dia de hoje da clínica, do servidor (regra 24). */
+  hoje: string
   campos: Campos
   mudar: (p: Partial<Campos>) => void
   aoGerar: () => void
@@ -125,7 +128,7 @@ export function FiltrosDoRelatorio({
             {podeJornada ? <Procedimento {...p} /> : null}
           </>
         ) : null}
-        {chave === 'pacientes-sem-atendimento' ? <TempoSemAtendimento {...p} /> : null}
+        {chave === 'pacientes-sem-atendimento' ? <TempoSemAtendimento hoje={hoje} {...p} /> : null}
         {chave === 'pacientes-maior-ltv' ? (
           <>
             <label className="campo rel-curto">
@@ -360,16 +363,18 @@ function Escolha({
   )
 }
 
-function Periodo({ campos, mudar }: Props) {
+/** `hoje`, quando vem, é o limite do Até (o hoje do servidor, nunca o do aparelho). */
+function Periodo({ campos, mudar, hoje }: Props & { hoje?: string }) {
+  const maxDoDe = campos.ate !== '' && (hoje === undefined || campos.ate < hoje) ? campos.ate : hoje
   return (
     <>
       <label className="campo rel-dia">
         De
-        <input type="date" required value={campos.de} max={campos.ate || undefined} onChange={(e) => mudar({ de: e.target.value })} />
+        <input type="date" required value={campos.de} max={maxDoDe} onChange={(e) => mudar({ de: e.target.value })} />
       </label>
       <label className="campo rel-dia">
         Até
-        <input type="date" required value={campos.ate} min={campos.de || undefined} onChange={(e) => mudar({ ate: e.target.value })} />
+        <input type="date" required value={campos.ate} min={campos.de || undefined} max={hoje} onChange={(e) => mudar({ ate: e.target.value })} />
       </label>
     </>
   )
@@ -428,8 +433,39 @@ function Meses({ campos, mudar, rotulo }: Props & { rotulo: string }) {
   )
 }
 
-/** Relatório 2: em meses (as escolhas prontas) ou em dias (1.8). */
-function TempoSemAtendimento({ campos, mudar }: Props) {
+/**
+ * Relatório 2: "sem atendimento há" em meses (as escolhas prontas) ou em dias
+ * (1.8), ou o último atendimento entre duas datas — o pedido da clínica de pôr
+ * um limite ao "há tanto tempo". O Até vai no máximo até o hoje do servidor.
+ */
+function TempoSemAtendimento({ campos, mudar, hoje }: Props & { hoje: string }) {
+  return (
+    <>
+      <Escolha
+        rotulo="Buscar por"
+        valor={campos.ultimoAtendimentoEntre ? 'entre' : 'ha'}
+        // Ao entrar no modo "entre", as datas começam num recorte útil para
+        // este relatório (último atendimento de 12 a 6 meses atrás, o "sem
+        // retorno há 6+ meses" do protótipo com um limite), e não no "dia 1
+        // do mês até hoje" que os outros períodos usam.
+        mudar={(v) =>
+          mudar(
+            v === 'entre'
+              ? { ultimoAtendimentoEntre: true, de: somarMeses(hoje, -12), ate: somarMeses(hoje, -6) }
+              : { ultimoAtendimentoEntre: false },
+          )
+        }
+        opcoes={[
+          ['ha', 'Sem atendimento há…'],
+          ['entre', 'Último atendimento entre…'],
+        ]}
+      />
+      {campos.ultimoAtendimentoEntre ? <Periodo campos={campos} mudar={mudar} hoje={hoje} /> : <TempoDesdeOAtendimento campos={campos} mudar={mudar} />}
+    </>
+  )
+}
+
+function TempoDesdeOAtendimento({ campos, mudar }: Props) {
   return (
     <>
       <Escolha

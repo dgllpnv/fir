@@ -232,19 +232,16 @@ describe('despesas e resultado', () => {
   })
 
   it('ORÇAMENTO NÃO É RECEITA: a receita soma `recebimentos`, nunca `tarefas`', async () => {
-    await postar(
+    // O corpo antigo ia à rota genérica sem `vinculo` nem `quando` e era recusado
+    // no parse — o teste passava sem orçamento nenhum. Pela rota do orçamento
+    // direto ele existe de fato, com valor (ADR 2026-12-06).
+    const orc = await postar(
       c,
-      '/v1/tarefas',
-      {
-        descricao: 'Orçamento enviado para Ana',
-        tipo: 'Orçamento enviado',
-        prazo: HOJE,
-        responsavelId: c.pessoas['beatriz'],
-        pacienteId: c.pacientes['ana'],
-        prioridade: 'normal',
-      },
+      '/v1/tarefas/orcamentos',
+      { pacienteId: c.pacientes['ana'], valor: '320000' },
       'beatriz',
     )
+    expect(orc.statusCode, JSON.stringify(orc.body)).toBe(201)
     const r = await visao()
     expect(r.body.recebido).toBe('0')
   })

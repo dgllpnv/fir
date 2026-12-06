@@ -218,8 +218,8 @@ beforeAll(async () => {
     [c.clinica, fichaA, fichaB],
   )
   await c.migrate.query(
-    `INSERT INTO metas_de_pessoa (clinica_id, ficha_id, mes, indicador, nome, alvo, realizado_lancado)
-     VALUES ($1, $2, '2026-09', 'manual', 'Avaliações', 10, 5), ($1, $3, '2026-09', 'manual', 'Avaliações', 4, 3)`,
+    `INSERT INTO metas_de_pessoa (clinica_id, ficha_id, mes, indicador, nome, alvo, realizado_lancado, unidade_manual)
+     VALUES ($1, $2, '2026-09', 'manual', 'Avaliações', 10, 5, 'qtd'), ($1, $3, '2026-09', 'manual', 'Avaliações', 4, 3, 'qtd')`,
     [c.clinica, fichaA, fichaB],
   )
   await c.migrate.query(

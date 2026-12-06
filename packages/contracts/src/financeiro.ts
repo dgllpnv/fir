@@ -1,4 +1,4 @@
-import { CATEGORIAS_DESP, FORMAS_DE_CONFERENCIA, FORMAS_DE_SAIDA, MEDIDAS_DA_META } from '@fir/domain'
+import { CATEGORIAS_DESP, diasEntre, FORMAS_DE_CONFERENCIA, FORMAS_DE_SAIDA, MEDIDAS_DA_META } from '@fir/domain'
 import { z } from 'zod'
 import { centavosNaSaida, DiaCivil, dinheiroEmTexto, Mes, UnidadeDoMedxNoSelo, Uuid } from './comum'
 import {
@@ -189,6 +189,36 @@ export const ConsultaDeRecebimentos = z
     message: 'escolha uma janela só: `dia`, `de`/`ate` ou `ultimosDias`',
   })
 export type ConsultaDeRecebimentos = z.infer<typeof ConsultaDeRecebimentos>
+
+/**
+ * A lista de recebimentos é uma tela de TRABALHO (o dia, os últimos dias da
+ * paciente), não um relatório: período longo é o Relatório 8, que exige
+ * `finmes`. Por isso a janela `de`/`ate` tem o mesmo teto de `ultimosDias`.
+ */
+export const JANELA_MAXIMA_DA_LISTA_DE_RECEBIMENTOS = 31
+
+/**
+ * O que a FORMA da consulta não sabe conferir, porque depende do `hoje` do
+ * servidor (regra 24): dia no futuro, `ate` antes de `de`, janela acima do
+ * teto. Devolve a mensagem para a recusa (422) ou `null` se a consulta serve.
+ * Mora no contrato para a regra existir uma vez; quem chama é o servidor.
+ */
+export function problemaNaConsultaDeRecebimentos(
+  q: ConsultaDeRecebimentos,
+  hoje: string,
+): string | null {
+  if (q.dia !== undefined && q.dia > hoje) {
+    return 'Não há recebimentos de um dia que ainda não chegou.'
+  }
+  if (q.de !== undefined && q.ate !== undefined) {
+    if (q.ate < q.de) return 'A data final não pode ser anterior à inicial.'
+    if (q.ate > hoje) return 'Não há recebimentos de um dia que ainda não chegou.'
+    if (diasEntre(q.de, q.ate) + 1 > JANELA_MAXIMA_DA_LISTA_DE_RECEBIMENTOS) {
+      return `A lista mostra no máximo ${JANELA_MAXIMA_DA_LISTA_DE_RECEBIMENTOS} dias. Para um período maior, use o relatório de recebimentos.`
+    }
+  }
+  return null
+}
 
 export const ListaDeRecebimentos = z
   .object({ itens: z.array(RecebimentoNaLista) })

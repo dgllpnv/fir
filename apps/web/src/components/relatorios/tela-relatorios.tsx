@@ -424,6 +424,7 @@ export function TelaRelatorios({
                 <FiltrosDoRelatorio
                   key={`${definicao.chave}:${favoritoAtivo ?? ''}`}
                   chave={definicao.chave}
+                  hoje={hoje}
                   campos={campos}
                   mudar={mudar}
                   aoGerar={aoGerar}

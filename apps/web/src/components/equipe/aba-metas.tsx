@@ -3,19 +3,29 @@
 import type { MetasCopiadas, MetasDaPessoa, MetasDoMes } from '@fir/contracts'
 import {
   INDICADORES,
+  INDICADOR_MANUAL,
   type IndicadorDeMeta,
   type TipoDeIndicador,
+  UNIDADE_MANUAL_PADRAO,
+  tipoDaMeta,
   tipoDoIndicador,
 } from '@fir/domain'
 import { useState } from 'react'
 import { chamar } from '@/lib/api'
 import { useDados } from '@/lib/dados'
-import { centavosDoTexto } from '@/lib/dinheiro-digitado'
 import { nomeDoMes, rotuloDoMes } from '@/lib/financeiro'
 import { ICONE_ANTERIOR, ICONE_PROXIMO } from '@/lib/icones'
 import { Carregando, Erro, Vazio } from '../estados'
 import { AtalhoDoIndicador } from '../indicadores/atalho-do-indicador'
-import { type CorpoDaMeta, MetaDoMes } from './meta-do-mes'
+import {
+  CampoDaObservacao,
+  CampoDaUnidade,
+  type CorpoDaMeta,
+  type CorpoDoRealizado,
+  MetaDoMes,
+  alvoDigitado,
+  rotuloDaEscala,
+} from './meta-do-mes'
 
 /**
  * **Aba Metas do mês** — *"defina até 12 metas por pessoa; oito a ferramenta
@@ -30,11 +40,13 @@ import { type CorpoDaMeta, MetaDoMes } from './meta-do-mes'
  *     `tarefas_prazo` mora só lá — o dia em que a API existir, as duas
  *     divergem.
  *
- *  2. **Não decide quem vê valor.** `orc_valor` é a única meta em dinheiro, e
- *     sem `valores` o servidor a entrega com `metaEmDinheiro: null` e o
- *     `percentual` intacto (regra 17). O único uso de `podeValores` aqui é
- *     não OFERECER criar meta em R$ a quem não a tem — o servidor recusa
- *     com 403, porque quem escolhe o alvo lê o valor no percentual.
+ *  2. **Não decide quem vê valor.** `orc_valor` e a "Outra meta" em reais
+ *     (0126) são as metas em dinheiro, e sem `valores` o servidor as entrega
+ *     com `metaEmDinheiro: null` e o `percentual` intacto (regra 17); a
+ *     observação/premiação chega `null`. O único uso de `podeValores` aqui é
+ *     não OFERECER criar meta em R$ nem escrever a premiação a quem não a
+ *     tem — o servidor recusa com 403, porque quem escolhe o alvo lê o valor
+ *     no percentual.
  *
  *  3. **Não escolhe o mês pelo relógio do navegador.** O mês de partida vem do
  *     `hoje` do servidor, no fuso da clínica (regra 24).
@@ -177,14 +189,14 @@ export function AbaMetas({
                   'Meta removida.',
                 )
               }
-              aoLancar={(id, valor) =>
+              aoLancar={(id, corpo) =>
                 agir(
                   () =>
                     chamar(`v1/metas-de-pessoa/${mes}/${id}/realizado`, {
                       method: 'PUT',
-                      body: JSON.stringify({ realizadoEmNumero: valor }),
+                      body: JSON.stringify(corpo),
                     }),
-                  valor === null ? 'Resultado apagado.' : 'Resultado salvo.',
+                  Object.values(corpo)[0] === null ? 'Resultado apagado.' : 'Resultado salvo.',
                 )
               }
               aoEditar={(id, corpo) =>
@@ -227,7 +239,7 @@ function BlocoDaPessoa({
   podeValores: boolean
   aoAdicionar: (corpo: CorpoDaMeta) => void
   aoRemover: (id: string) => void
-  aoLancar: (id: string, valor: number | null) => void
+  aoLancar: (id: string, corpo: CorpoDoRealizado) => void
   aoEditar: (id: string, corpo: CorpoDaMeta) => void
 }) {
   const cheio = pessoa.metas.length >= maximo
@@ -269,8 +281,9 @@ function BlocoDaPessoa({
             key={m.id}
             meta={m}
             salvando={salvando}
+            podeValores={podeValores}
             aoRemover={() => aoRemover(m.id)}
-            aoLancar={(valor) => aoLancar(m.id, valor)}
+            aoLancar={(corpo) => aoLancar(m.id, corpo)}
             aoEditar={(corpo) => aoEditar(m.id, corpo)}
           />
         ))
@@ -301,8 +314,9 @@ function BlocoDaPessoa({
  * aqui é como um indicador novo aparece na tela e não tem contagem no
  * servidor, aparecendo como `—` para sempre sem erro nenhum.
  *
- * O rótulo da unidade (`(%)`, `(R$)`, `(quantidade)`) sai de
- * `tipoDoIndicador`, pela mesma razão.
+ * O rótulo da escala (`(%)`, `(R$)`, `(quantidade)`) sai de `tipoDaMeta`, pela
+ * mesma razão: na "Outra meta" é a UNIDADE escolhida (0126), nas outras é a
+ * do indicador.
  */
 function NovaMeta({
   jaUsados,
@@ -318,11 +332,13 @@ function NovaMeta({
   aoCancelar: () => void
 }) {
   const [indicador, setIndicador] = useState<IndicadorDeMeta>('agendamentos')
+  const [unidade, setUnidade] = useState<TipoDeIndicador>(UNIDADE_MANUAL_PADRAO)
   const [valor, setValor] = useState('')
   const [nome, setNome] = useState('')
+  const [observacao, setObservacao] = useState('')
   const [erro, setErro] = useState<string | null>(null)
-  const tipo: TipoDeIndicador = tipoDoIndicador(indicador)
-  const manual = indicador === 'manual'
+  const manual = indicador === INDICADOR_MANUAL
+  const tipo: TipoDeIndicador = tipoDaMeta(indicador, manual ? unidade : null)
 
   return (
     <form
@@ -330,34 +346,20 @@ function NovaMeta({
       onSubmit={(e) => {
         e.preventDefault()
         setErro(null)
-        if (tipo === 'valor') {
-          // `centavosDoTexto` — a ÚNICA leitura de dinheiro digitado do front
-          // (ver `lib/dinheiro-digitado.ts`): "2.000" é dois mil reais, como
-          // se digita no balcão, nunca `Number("2.000") * 100` (que lê "2.000"
-          // como 2 e grava R$ 2,00 — 1000x menor, em silêncio).
-          const valorEmCentavos = centavosDoTexto(valor)
-          if (valorEmCentavos === null || valorEmCentavos <= 0n) {
-            setErro('Informe a meta em reais — um valor maior que zero.')
-            return
-          }
-          aoSalvar({
-            indicador,
-            nome: manual ? nome.trim() : '',
-            metaEmDinheiro: String(valorEmCentavos),
-            metaEmNumero: null,
-          })
+        const alvo = alvoDigitado(tipo, valor)
+        if ('erro' in alvo) {
+          setErro(alvo.erro)
           return
         }
-        const n = Number(valor.replace(',', '.'))
-        if (!Number.isFinite(n) || n <= 0) {
-          setErro('Informe a meta — um número maior que zero.')
-          return
-        }
+        const obs = observacao.trim()
         aoSalvar({
           indicador,
           nome: manual ? nome.trim() : '',
-          metaEmDinheiro: null,
-          metaEmNumero: Math.round(n),
+          ...(manual ? { unidade } : {}),
+          ...alvo,
+          // Só com `valores`, e só se preenchida: sem a permissão a API recusa
+          // (403) — a premiação é redigida para quem não a tem.
+          ...(podeValores && obs !== '' ? { observacaoDaMeta: obs } : {}),
         })
       }}
     >
@@ -365,7 +367,10 @@ function NovaMeta({
         Indicador
         <select
           value={indicador}
-          onChange={(e) => setIndicador(e.target.value as IndicadorDeMeta)}
+          onChange={(e) => {
+            setIndicador(e.target.value as IndicadorDeMeta)
+            setValor('')
+          }}
         >
           {/* Meta em R$ some para quem não tem `valores`: quem escolhe o alvo
               lê o valor no percentual, e a API recusa (403, achado F3). */}
@@ -397,17 +402,31 @@ function NovaMeta({
         </label>
       ) : null}
 
+      {manual ? (
+        <CampoDaUnidade
+          unidade={unidade}
+          podeValores={podeValores}
+          aoMudar={(u) => {
+            setUnidade(u)
+            setValor('')
+          }}
+        />
+      ) : null}
+
       <label className="campo">
-        Meta <small>{tipo === 'pct' ? '(%)' : tipo === 'valor' ? '(R$)' : '(quantidade)'}</small>
+        Meta <small>{rotuloDaEscala(tipo)}</small>
         <input
           value={valor}
           onChange={(e) => setValor(e.target.value)}
           type="text"
-          inputMode="decimal"
+          inputMode={tipo === 'valor' ? 'decimal' : 'numeric'}
           className="num"
+          placeholder={tipo === 'valor' ? 'Ex.: 2.000,00' : tipo === 'pct' ? 'Ex.: 90' : 'Ex.: 40'}
           required
         />
       </label>
+
+      {podeValores ? <CampoDaObservacao valor={observacao} aoMudar={setObservacao} /> : null}
 
       {erro === null ? null : (
         <p className="campo erro" role="alert">

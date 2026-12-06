@@ -470,6 +470,13 @@ export const ROTAS_FORA_DA_CONFERENCIA: readonly RotaForaDaConferencia[] = [
     razao: 'As metas da própria pessoa, a mesma forma da rota acima e o mesmo raciocínio.',
   },
   {
+    caminho: '/v1/indicadores/kpis/:id/acoes-da-equipe',
+    razao:
+      'As metas da equipe do mês ligadas a um KPI (ações da equipe), montadas ' +
+      'pela mesma função de /v1/metas-de-pessoa/:mes: realizado do mês, sem ' +
+      'recorte de dia nem de forma de pagamento — o mesmo raciocínio.',
+  },
+  {
     caminho: '/v1/conversas',
     razao:
       'As conversas 1:1 registradas: três blocos de texto, data e mês de ' +

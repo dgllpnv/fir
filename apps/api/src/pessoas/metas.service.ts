@@ -1,4 +1,6 @@
 import type {
+  AcaoDaEquipe,
+  AcoesDaEquipe,
   Conversas,
   ConversaRegistrada,
   ConversaSalva,
@@ -15,8 +17,11 @@ import type {
   SalvarMetaDePessoa,
 } from '@fir/contracts'
 import {
+  type ChaveDePermissao,
+  type ChaveDoCatalogo,
   type IndicadorDeMeta,
   INDICADOR_MANUAL,
+  permissaoDoValor,
   MAX_METAS_POR_PESSOA_NO_MES,
   atingimentoDaMeta,
   comoChamar,
@@ -25,7 +30,9 @@ import {
   nomeDoIndicador,
   somarDias,
   somarMeses,
-  tipoDoIndicador,
+  type TipoDeIndicador,
+  metaEhDeDinheiro,
+  tipoDaMeta,
 } from '@fir/domain'
 import {
   ConflictException,
@@ -86,6 +93,53 @@ type Contexto = {
    * ganha o direito de definir alvo em reais.
    */
   readonly valores?: boolean
+  /**
+   * `temPerm` de quem pede — só para o KPI das AÇÕES DA EQUIPE: ligar uma
+   * meta a um KPI, e ver o nome dele, exige poder VER o KPI (`indicadores` +
+   * a `permissaoDoValor` dele, appsec C5). Ausente = não vê KPI nenhum.
+   */
+  readonly pode?: (chave: ChaveDePermissao) => boolean
+}
+
+/**
+ * **A pessoa vê este KPI?** A mesma régua de `kpisVisiveis` (appsec C5):
+ * `indicadores`, e a `permissaoDoValor` do catálogo quando há uma. Repetida
+ * aqui e não importada do `IndicadoresService` porque a pergunta é só esta, e
+ * ela mora em `packages/domain` (`permissaoDoValor`) — o serviço de lá traria
+ * a calculadora inteira para responder um booleano.
+ */
+function podeVerOKpi(ctx: Contexto, chave: ChaveDoCatalogo | null): boolean {
+  if (ctx.pode === undefined || !ctx.pode('indicadores')) return false
+  const p = permissaoDoValor(chave)
+  return p === null || ctx.pode(p)
+}
+
+/**
+ * **Ligar uma meta a um KPI** (ação da equipe): o KPI existe NESTA clínica
+ * (422), quem liga pode vê-lo (403) e ele está vivo (422).
+ *
+ * A permissão vem ANTES do "arquivado": para quem não vê o KPI, a resposta
+ * não conta se ele está vivo. A FK composta da 0127 é a segunda camada da
+ * clínica — a RLS já esconde o KPI da vizinha, e o `clinica_id` explícito é a
+ * terceira.
+ */
+async function conferirKpiDaAcao(c: pg.PoolClient, ctx: Contexto, kpiId: string): Promise<void> {
+  const k = (
+    await c.query<{ chave_catalogo: ChaveDoCatalogo | null; arquivado: boolean }>(
+      `SELECT chave_catalogo, arquivado_em IS NOT NULL AS arquivado
+         FROM kpis WHERE clinica_id = $1 AND id = $2`,
+      [ctx.clinicaId, kpiId],
+    )
+  ).rows[0]
+  if (k === undefined) {
+    throw new UnprocessableEntityException('Esse indicador não existe nesta clínica.')
+  }
+  if (!podeVerOKpi(ctx, k.chave_catalogo)) {
+    throw new ForbiddenException('Ligar a meta a este indicador exige poder vê-lo em Indicadores.')
+  }
+  if (k.arquivado) {
+    throw new UnprocessableEntityException('Esse indicador foi arquivado — escolha um indicador em uso.')
+  }
 }
 
 /**
@@ -98,10 +152,33 @@ type Contexto = {
  * orçamento que a regra 17 esconde dele (achado F3 da revisão de segurança de
  * 2026-11-15). Mesmo desenho da campanha em R$ (`campanhas.service.ts`).
  */
-function exigeValoresSeEmDinheiro(ctx: Contexto, indicador: IndicadorDeMeta): void {
-  if (tipoDoIndicador(indicador) === 'valor' && ctx.valores !== true) {
+function exigeValoresSeEmDinheiro(
+  ctx: Contexto,
+  indicador: IndicadorDeMeta,
+  unidadeManual: TipoDeIndicador | null,
+): void {
+  // `metaEhDeDinheiro` e não o indicador: a meta MANUAL em reais (0126) é a
+  // mesma porta que `orc_valor` — com alvo de R$ 1,00, o percentual devolve o
+  // realizado em centavos.
+  if (metaEhDeDinheiro(indicador, unidadeManual) && ctx.valores !== true) {
     throw new ForbiddenException(
       'Definir ou alterar uma meta em R$ exige a permissão de valores. Peça a quem a tem.',
+    )
+  }
+}
+
+/**
+ * **Escrever a observação/premiação exige `valores`** — ela é REDIGIDA para
+ * quem não a tem (`observacaoDaMeta` em `CAMPOS_MONETARIOS`), e escrever às
+ * cegas por cima de um prêmio que não se vê é apagar o que a gestão combinou.
+ * Campo AUSENTE não é escrita (o serviço não toca a coluna): é o que deixa
+ * quem não tem `valores` editar o alvo de uma meta de quantidade sem levar a
+ * premiação junto.
+ */
+function exigeValoresSeMexeNaObservacao(ctx: Contexto, observacao: string | null | undefined): void {
+  if (observacao !== undefined && ctx.valores !== true) {
+    throw new ForbiddenException(
+      'A observação / premiação da meta exige a permissão de valores. Peça a quem a tem.',
     )
   }
 }
@@ -112,8 +189,14 @@ type LinhaDeMeta = {
   mes: string
   indicador: IndicadorDeMeta
   nome: string
+  unidade_manual: TipoDeIndicador | null
   alvo: string
   realizado_lancado: string | null
+  observacao_da_meta: string | null
+  /** O KPI VIVO ligado (o arquivado chega `null` — ver `metasDaFicha`). */
+  kpi_id: string | null
+  kpi_nome: string | null
+  kpi_chave: ChaveDoCatalogo | null
 }
 
 type LinhaDeFichaDaMeta = {
@@ -195,12 +278,87 @@ export class MetasService {
         mes,
         hoje,
       })
-      const metas = linhas.map((l) => montarMeta(l, realizado.get(pessoaDoAtor(ctx.ator) ?? '')))
+      const metas = linhas.map((l) =>
+        montarMeta(l, realizado.get(pessoaDoAtor(ctx.ator) ?? ''), ctx),
+      )
       return {
         mes,
         temFicha: true,
         mediaDeAtingimento: mediaDeAtingimento(metas.map((m) => m.percentual)),
         metas,
+      }
+    })
+  }
+
+  /**
+   * **Ações da equipe** no detalhe do KPI: as metas de pessoa do mês LIGADAS
+   * a ele (ADR 2026-12-06-acoes-da-equipe-no-indicador).
+   *
+   * Cada ação sai de `montarMeta` — a MESMA função da aba Metas —, então a
+   * redação é a mesma por construção: sem `valores`, o `RedacaoInterceptor`
+   * apaga `metaEmDinheiro`, `realizadoEmDinheiro` e `observacaoDaMeta`, e o
+   * `percentual` fica.
+   *
+   * Três portas, nesta ordem:
+   *  1. `indicadores` (no controlador) e a `permissaoDoValor` do KPI → 404,
+   *     como `kpiVisivel`: o KPI que a pessoa não vê não existe (appsec C5).
+   *     Arquivado também é 404 — a lista só mostra KPI vivo.
+   *  2. **Sem `pessoas.gerir`, só as ações DELA.** É a régua que já vale hoje:
+   *     a aba Metas exige `pessoas.gerir`, e quem não a tem lê só *Minhas
+   *     metas* (ficha achada por `pessoa_id = ator`, nunca por parâmetro). Uma
+   *     recepcionista com `indicadores` não passa a ler a meta e a premiação
+   *     da colega só porque as duas estão ligadas ao mesmo KPI.
+   *  3. Só fichas ATIVAS, como a aba Metas.
+   */
+  async acoesDaEquipe(ctx: Contexto, kpiId: string, mesPedido: string | undefined): Promise<AcoesDaEquipe> {
+    const hoje = diaDaClinica(this.relogio, ctx.fuso)
+    const mes = mesPedido ?? hoje.slice(0, 7)
+    const gere = ctx.pode?.('pessoas.gerir') === true
+    return this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
+      const k = (
+        await c.query<{ chave_catalogo: ChaveDoCatalogo | null }>(
+          `SELECT chave_catalogo FROM kpis
+            WHERE clinica_id = $1 AND id = $2 AND arquivado_em IS NULL`,
+          [ctx.clinicaId, kpiId],
+        )
+      ).rows[0]
+      if (k === undefined || !podeVerOKpi(ctx, k.chave_catalogo)) {
+        throw new NotFoundException('Indicador não encontrado.')
+      }
+
+      const fichas = (
+        await c.query<LinhaDeFichaDaMeta>(
+          `SELECT id, nome, cargo, pessoa_id FROM fichas_de_pessoa
+            WHERE excluida_em IS NULL AND ativo
+              AND ($1::boolean OR pessoa_id = $2::uuid)
+            ORDER BY nome`,
+          [gere, pessoaDoAtor(ctx.ator)],
+        )
+      ).rows
+      const porId = new Map(fichas.map((f) => [f.id, f]))
+      const linhas = (await metasDaFicha(c, mes, undefined, kpiId)).filter((l) => porId.has(l.ficha_id))
+
+      // As oito contagens automáticas são caras; a ação típica é `manual`, e
+      // aí elas não se pagam.
+      const realizado = linhas.some((l) => l.indicador !== INDICADOR_MANUAL)
+        ? await realizadoDosIndicadores(c, { clinicaId: ctx.clinicaId, fuso: ctx.fuso, mes, hoje })
+        : new Map<string, RealizadoPorIndicador>()
+
+      const acoes: AcaoDaEquipe[] = linhas
+        .map((l) => {
+          const f = porId.get(l.ficha_id)!
+          const dela = f.pessoa_id === null ? undefined : realizado.get(f.pessoa_id)
+          return { ...montarMeta(l, dela, ctx), pessoa: f.nome }
+        })
+        .sort((a, b) => a.pessoa.localeCompare(b.pessoa, 'pt-BR'))
+
+      return {
+        kpiId,
+        mes,
+        somenteAsMinhas: !gere,
+        acoes,
+        pessoas: gere ? fichas.map((f) => ({ fichaId: f.id, nome: f.nome })) : [],
+        maxMetasPorPessoa: MAX_METAS_POR_PESSOA_NO_MES,
       }
     })
   }
@@ -219,9 +377,11 @@ export class MetasService {
    * mensagem — quem recusa é o índice.
    */
   async criarMeta(ctx: Contexto, mes: string, dados: SalvarMetaDePessoa): Promise<MetasDoMes> {
-    exigeValoresSeEmDinheiro(ctx, dados.indicador)
+    exigeValoresSeEmDinheiro(ctx, dados.indicador, dados.unidade)
+    exigeValoresSeMexeNaObservacao(ctx, dados.observacaoDaMeta)
     await this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
       await umaFicha(c, dados.fichaId)
+      if (typeof dados.kpiId === 'string') await conferirKpiDaAcao(c, ctx, dados.kpiId)
 
       const quantas = await c.query<{ n: string }>(
         `SELECT count(*)::text AS n FROM metas_de_pessoa
@@ -242,8 +402,9 @@ export class MetasService {
 
       const r = await c.query(
         `INSERT INTO metas_de_pessoa
-           (clinica_id, ficha_id, mes, indicador, nome, alvo, criada_por)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+           (clinica_id, ficha_id, mes, indicador, nome, alvo, criada_por,
+            unidade_manual, observacao_da_meta, kpi_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (clinica_id, ficha_id, mes, indicador, nome)
            WHERE excluida_em IS NULL
            DO NOTHING`,
@@ -255,6 +416,9 @@ export class MetasService {
           dados.nome,
           alvo.toString(),
           pessoaDoAtor(ctx.ator),
+          dados.unidade,
+          dados.observacaoDaMeta ?? null,
+          dados.kpiId ?? null,
         ],
       )
       if (r.rowCount === 0) {
@@ -279,12 +443,19 @@ export class MetasService {
   ): Promise<MetasDoMes> {
     // Antes de tocar a linha: o indicador gravado é obrigatoriamente o do
     // corpo (o 422 abaixo recusa o diferente), então perguntar pelo do corpo
-    // é perguntar pelo da meta.
-    exigeValoresSeEmDinheiro(ctx, dados.indicador)
+    // é perguntar pelo da meta. A unidade GRAVADA é conferida lá dentro.
+    exigeValoresSeEmDinheiro(ctx, dados.indicador, dados.unidade)
+    exigeValoresSeMexeNaObservacao(ctx, dados.observacaoDaMeta)
     await this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
       const m = (
-        await c.query<{ indicador: IndicadorDeMeta }>(
-          `SELECT indicador FROM metas_de_pessoa
+        await c.query<{
+          indicador: IndicadorDeMeta
+          unidade_manual: TipoDeIndicador | null
+          realizado_lancado: string | null
+          kpi_id: string | null
+        }>(
+          `SELECT indicador, unidade_manual, realizado_lancado::text AS realizado_lancado, kpi_id
+             FROM metas_de_pessoa
             WHERE id = $1 AND mes = $2 AND excluida_em IS NULL FOR UPDATE`,
           [id, mes],
         )
@@ -295,14 +466,45 @@ export class MetasService {
           'O indicador de uma meta não muda — exclua e crie outra.',
         )
       }
+      // Tirar uma manual de REAIS também é escrever sobre um alvo em reais —
+      // e sem `valores` quem o faz nem o vê.
+      exigeValoresSeEmDinheiro(ctx, m.indicador, m.unidade_manual)
+      // A UNIDADE SÓ MUDA ANTES DO LANÇAMENTO: o resultado lançado está na
+      // escala antiga, e "15 avaliações" relido em reais é R$ 0,15.
+      if (m.unidade_manual !== dados.unidade && m.realizado_lancado !== null) {
+        throw new ConflictException(
+          'Esta meta já tem resultado lançado — limpe o resultado antes de trocar a unidade.',
+        )
+      }
+
+      // O VÍNCULO COM O KPI: conferido só quando MUDA para um KPI. Reenviar o
+      // mesmo id não é ligar de novo — e recusar seria travar a edição do alvo
+      // de uma ação cujo KPI foi arquivado depois. `null` desliga sem
+      // pergunta: desligar não revela nada do KPI.
+      if (typeof dados.kpiId === 'string' && dados.kpiId !== m.kpi_id) {
+        await conferirKpiDaAcao(c, ctx, dados.kpiId)
+      }
 
       const alvo =
         dados.metaEmDinheiro !== null ? dados.metaEmDinheiro : BigInt(dados.metaEmNumero!)
-      await c.query(`UPDATE metas_de_pessoa SET nome = $2, alvo = $3 WHERE id = $1`, [
-        id,
-        dados.nome,
-        alvo.toString(),
-      ])
+      // `$5` e `$7` dizem se o corpo trouxe o campo: AUSENTE não toca a coluna.
+      await c.query(
+        `UPDATE metas_de_pessoa
+            SET nome = $2, alvo = $3, unidade_manual = $4,
+                observacao_da_meta = CASE WHEN $5 THEN $6 ELSE observacao_da_meta END,
+                kpi_id = CASE WHEN $7 THEN $8::uuid ELSE kpi_id END
+          WHERE id = $1`,
+        [
+          id,
+          dados.nome,
+          alvo.toString(),
+          dados.unidade,
+          dados.observacaoDaMeta !== undefined,
+          dados.observacaoDaMeta ?? null,
+          dados.kpiId !== undefined,
+          dados.kpiId ?? null,
+        ],
+      )
     })
     return this.metasDoMes(ctx, mes)
   }
@@ -339,8 +541,8 @@ export class MetasService {
   ): Promise<MetasDoMes> {
     await this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
       const m = (
-        await c.query<{ indicador: IndicadorDeMeta }>(
-          `SELECT indicador FROM metas_de_pessoa
+        await c.query<{ indicador: IndicadorDeMeta; unidade_manual: TipoDeIndicador | null }>(
+          `SELECT indicador, unidade_manual FROM metas_de_pessoa
             WHERE id = $1 AND mes = $2 AND excluida_em IS NULL FOR UPDATE`,
           [id, mes],
         )
@@ -351,10 +553,21 @@ export class MetasService {
           `"${nomeDoIndicador(m.indicador)}" é calculada pela ferramenta — o resultado não se lança à mão.`,
         )
       }
-      await c.query(
-        `UPDATE metas_de_pessoa SET realizado_lancado = $2 WHERE id = $1`,
-        [id, dados.realizadoEmNumero],
-      )
+      // A MANUAL EM REAIS: o resultado é dinheiro, em centavos, e lançá-lo
+      // exige `valores` — com o realizado escolhido, o percentual (que
+      // atravessa a redação) devolve o ALVO em reais.
+      const emReais = metaEhDeDinheiro(m.indicador, m.unidade_manual)
+      if (emReais) exigeValoresSeEmDinheiro(ctx, m.indicador, m.unidade_manual)
+      const valor = emReais ? dados.realizadoEmDinheiro : dados.realizadoEmNumero
+      if (valor === undefined) {
+        throw new UnprocessableEntityException(
+          emReais ? 'Esta meta é em reais — informe o resultado em reais.' : 'Esta meta não é em reais.',
+        )
+      }
+      await c.query(`UPDATE metas_de_pessoa SET realizado_lancado = $2 WHERE id = $1`, [
+        id,
+        valor === null ? null : valor.toString(),
+      ])
     })
     return this.metasDoMes(ctx, mes)
   }
@@ -366,6 +579,9 @@ export class MetasService {
    * segunda chamada devolve `copiadas: 0` e `jaExistiam: N`, sem lock e sem
    * leitura-antes-de-escrita. O protótipo faz `if (!P.metas.some(...)) push`,
    * que duas abas atravessam juntas.
+   *
+   * A unidade da manual e a observação/premiação SÃO copiadas (0126): são
+   * definição da meta, como o alvo. O KPI ligado também (0127), se vivo.
    *
    * **O realizado lançado não é copiado** (`realizado_lancado` fica `NULL`):
    * ele é o resultado do mês de ORIGEM. Copiá-lo daria à gestora um novembro
@@ -392,11 +608,20 @@ export class MetasService {
         )
         const r = await c.query(
           `INSERT INTO metas_de_pessoa
-             (clinica_id, ficha_id, mes, indicador, nome, alvo, criada_por)
-           SELECT m.clinica_id, m.ficha_id, $2, m.indicador, m.nome, m.alvo, $3
+             (clinica_id, ficha_id, mes, indicador, nome, alvo, criada_por,
+              unidade_manual, observacao_da_meta, kpi_id)
+           SELECT m.clinica_id, m.ficha_id, $2, m.indicador, m.nome, m.alvo, $3,
+                  m.unidade_manual, m.observacao_da_meta, k.id
              FROM metas_de_pessoa m
              JOIN fichas_de_pessoa f
                ON f.id = m.ficha_id AND f.ativo AND f.excluida_em IS NULL
+             -- O VÍNCULO COM O KPI vai junto só se o KPI ainda está VIVO: a
+             -- ação de outubro ligada a um indicador arquivado em novembro
+             -- nasce em dezembro como meta comum, não como ação de um KPI
+             -- que nenhuma tela mostra. Não se pergunta a permissão de quem
+             -- copia: ele não escolhe o KPI, repete o que a gestão já ligou.
+             LEFT JOIN kpis k
+               ON k.clinica_id = m.clinica_id AND k.id = m.kpi_id AND k.arquivado_em IS NULL
             WHERE m.mes = $1 AND m.excluida_em IS NULL
            ON CONFLICT (clinica_id, ficha_id, mes, indicador, nome)
              WHERE excluida_em IS NULL
@@ -585,7 +810,7 @@ export class MetasService {
       // sem usuário ligado recebe `undefined` — que `montarMeta` traduz em
       // `null` em toda meta automática. É o `if (!uid) return null` dela.
       const dela = f.pessoa_id === null ? undefined : realizado.get(f.pessoa_id)
-      const metas = (porFicha.get(f.id) ?? []).map((l) => montarMeta(l, dela))
+      const metas = (porFicha.get(f.id) ?? []).map((l) => montarMeta(l, dela, ctx))
       return {
         fichaId: f.id,
         nome: f.nome,
@@ -720,8 +945,14 @@ export class MetasService {
  * coluna. `undefined` no mapa (ficha sem usuário ligado, ou nenhum registro no
  * mês) é `null`, que é **"sem dado"** — nunca zero.
  */
-function montarMeta(l: LinhaDeMeta, realizado: RealizadoPorIndicador | undefined): MetaDePessoa {
-  const tipo = tipoDoIndicador(l.indicador)
+function montarMeta(
+  l: LinhaDeMeta,
+  realizado: RealizadoPorIndicador | undefined,
+  ctx: Contexto,
+): MetaDePessoa {
+  // `tipoDaMeta`: a manual tem a escala da UNIDADE escolhida (0126), e a
+  // manual em reais cai no par `...EmDinheiro` exatamente como `orc_valor`.
+  const tipo = tipoDaMeta(l.indicador, l.unidade_manual)
   const automatica = l.indicador !== INDICADOR_MANUAL
   const alvo = BigInt(l.alvo)
   const feito = automatica
@@ -744,21 +975,41 @@ function montarMeta(l: LinhaDeMeta, realizado: RealizadoPorIndicador | undefined
     realizadoEmDinheiro: ehDinheiro && feito !== null ? feito.toString() : null,
     realizadoEmNumero: ehDinheiro || feito === null ? null : Number(feito),
     percentual: atingimentoDaMeta(feito, alvo),
+    // Redigida pelo interceptor sem `valores` (`CAMPOS_MONETARIOS`).
+    observacaoDaMeta: l.observacao_da_meta,
+    // O KPI que a pessoa não pode ver não existe para ela (appsec C5): nem
+    // id, nem nome — o mesmo filtro de `kpisVisiveis`.
+    ...(l.kpi_id !== null && podeVerOKpi(ctx, l.kpi_chave)
+      ? { kpiId: l.kpi_id, kpiNome: l.kpi_nome }
+      : { kpiId: null, kpiNome: null }),
   }
 }
 
+/**
+ * As metas vivas de um mês — da clínica, de uma ficha ou de um KPI.
+ *
+ * O KPI entra por `LEFT JOIN` só se VIVO: o vínculo com um KPI arquivado fica
+ * no banco (histórico), mas a leitura o devolve `null`, e a meta volta a ser
+ * uma meta comum na tela.
+ */
 async function metasDaFicha(
   c: pg.PoolClient,
   mes: string,
   fichaId?: string,
+  kpiId?: string,
 ): Promise<readonly LinhaDeMeta[]> {
   const r = await c.query<LinhaDeMeta>(
-    `SELECT id, ficha_id, mes, indicador, nome, alvo::text AS alvo,
-            realizado_lancado::text AS realizado_lancado
-       FROM metas_de_pessoa
-      WHERE mes = $1 AND excluida_em IS NULL AND ($2::uuid IS NULL OR ficha_id = $2)
-      ORDER BY criada_em`,
-    [mes, fichaId ?? null],
+    `SELECT m.id, m.ficha_id, m.mes, m.indicador, m.nome, m.unidade_manual, m.alvo::text AS alvo,
+            m.realizado_lancado::text AS realizado_lancado, m.observacao_da_meta,
+            k.id AS kpi_id, k.nome AS kpi_nome, k.chave_catalogo AS kpi_chave
+       FROM metas_de_pessoa m
+       LEFT JOIN kpis k
+         ON k.clinica_id = m.clinica_id AND k.id = m.kpi_id AND k.arquivado_em IS NULL
+      WHERE m.mes = $1 AND m.excluida_em IS NULL
+        AND ($2::uuid IS NULL OR m.ficha_id = $2)
+        AND ($3::uuid IS NULL OR m.kpi_id = $3)
+      ORDER BY m.criada_em`,
+    [mes, fichaId ?? null, kpiId ?? null],
   )
   return r.rows
 }

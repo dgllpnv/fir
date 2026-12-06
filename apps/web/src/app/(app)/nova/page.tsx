@@ -39,6 +39,8 @@ export default async function Nova({
       podePacientes={temPerm(quem, perfis, 'pacientes')}
       // O servidor recusa pagamento sem `receber` (F6); a tela não oferece o bloco.
       podeReceber={temPerm(quem, perfis, 'receber')}
+      // "Orçamento enviado" só aparece para quem pode registrar orçamento (rota exige `jornada`).
+      podeJornada={temPerm(quem, perfis, 'jornada')}
       inicial={{
         ...(texto('pacienteId') === undefined ? {} : { pacienteId: texto('pacienteId')! }),
         ...(texto('tipo') === undefined ? {} : { tipo: texto('tipo')! }),

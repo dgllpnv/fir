@@ -1,14 +1,15 @@
 'use client'
 
-import type {
-  ClinicaAtual,
-  GruposDaEquipe,
-  ListaDaEquipe,
-  ListaDeUnidades,
-  PacienteNaLista,
-  TPacienteEncontrado,
-  PagamentoEmbutido,
-  TarefasAfetadas,
+import {
+  nasceNaJornada,
+  type ClinicaAtual,
+  type GruposDaEquipe,
+  type ListaDaEquipe,
+  type ListaDeUnidades,
+  type PacienteNaLista,
+  type TPacienteEncontrado,
+  type PagamentoEmbutido,
+  type TarefasAfetadas,
 } from '@fir/contracts'
 import {
   aceitaPagamento,
@@ -33,6 +34,8 @@ import { FormasDePagamento, partesFecham } from './formas-de-pagamento'
 import { diaEmTexto } from '@/lib/formato'
 import { CampoDeCampanha, useSugestaoDeCampanha } from './campo-de-campanha'
 import { Carregando, Erro, Toast } from './estados'
+import { FormularioDeNovoOrcamento } from './jornada/faixa-da-jornada'
+import { criarOrcamentoDireto } from './orcamento-direto'
 import { SeletorDePaciente } from './seletor-de-paciente'
 
 /**
@@ -56,6 +59,10 @@ import { SeletorDePaciente } from './seletor-de-paciente'
  *   (regra 3).
  * - **A data de hoje vem do SERVIDOR** (`GET /v1/clinica`), nunca de
  *   `new Date()`. É o padrão do campo Data e o teto do lançamento retroativo.
+ * - **"Orçamento enviado" não é tarefa solta** (ADR 2026-12-06-orcamento-pela-
+ *   nova-tarefa). Escolhê-lo troca o resto do formulário pelo do "Novo
+ *   orçamento" e envia para `POST /v1/tarefas/orcamentos`, que põe o cartão na
+ *   Jornada; a rota genérica recusa o tipo com 422.
  */
 
 /** Consulta e procedimento AGENDADOS: é com eles que o formulário encolhe. */
@@ -102,6 +109,12 @@ type Props = {
    * qualquer jeito. A página deve passar `temPerm(quem, perfis, 'receber')`.
    */
   readonly podeReceber?: boolean
+  /**
+   * `temPerm(…, 'jornada')`. Sem ela, "Orçamento enviado" não aparece na lista:
+   * a rota do orçamento exige `jornada` e responderia 403 depois do formulário
+   * preenchido (ADR 2026-12-06-orcamento-pela-nova-tarefa).
+   */
+  readonly podeJornada?: boolean
 }
 
 export function TelaNovaTarefa({
@@ -111,6 +124,7 @@ export function TelaNovaTarefa({
   podePacientes = false,
   // Padrão seguro: página que esquecer de passar não oferece o pagamento (F6).
   podeReceber = false,
+  podeJornada = false,
 }: Props) {
   const clinica = useDados<ClinicaAtual>('v1/clinica')
   const equipe = useDados<ListaDaEquipe>('v1/equipe')
@@ -145,6 +159,7 @@ export function TelaNovaTarefa({
       podeValores={podeValores}
       podePacientes={podePacientes}
       podeReceber={podeReceber}
+      podeJornada={podeJornada}
     />
   )
 }
@@ -164,6 +179,7 @@ function Formulario({
   podeValores,
   podePacientes,
   podeReceber,
+  podeJornada,
 }: {
   eu: string
   hoje: string
@@ -179,6 +195,7 @@ function Formulario({
   podeValores: boolean
   podePacientes: boolean
   podeReceber: boolean
+  podeJornada: boolean
 }) {
   const [modo, setModo] = useState<'interna' | 'paciente'>(
     pacienteInicial !== null ? 'paciente' : 'interna',
@@ -228,6 +245,14 @@ function Formulario({
   // ninguém ter pedido mais. Qualquer outro tipo abre tudo.
   const enxuto = modo === 'paciente' && TIPOS_DE_AGENDA.includes(tipo) && !maisOpcoes
 
+  /**
+   * O orçamento nasce na Jornada, com valor, e não como tarefa com prazo: prazo,
+   * horário, responsável, campanha, repetir e retroativo não existem nesta rota
+   * (o cartão é de quem registra, no hoje do servidor). Só a paciente e o tipo
+   * ficam; o resto é o formulário do "Novo orçamento" da ficha.
+   */
+  const orcamento = modo === 'paciente' && nasceNaJornada(tipo)
+
   const guardaPagamento = podeReceber && modo === 'paciente' && retro && aceitaPagamento(tipo)
 
   const ativos = equipe.filter((p) => p.ativo || p.id === responsavelId)
@@ -266,6 +291,8 @@ function Formulario({
 
   async function criar() {
     setErro(null)
+    // Enter num campo não cria tarefa solta: o orçamento tem o próprio Salvar.
+    if (orcamento) return
 
     // `eu` vem vazio numa sessão de suporte (D-13): o operador não é uma
     // pessoa da clínica, e o `<select>` fica sem opção correspondente. Travar
@@ -443,7 +470,9 @@ function Formulario({
                 <option value="">Selecione</option>
                 {GRUPOS.map((g) => (
                   <optgroup key={g} label={g}>
-                    {ESCOLHIVEIS.filter((t) => t.grupo === g).map((t) => (
+                    {ESCOLHIVEIS.filter(
+                      (t) => t.grupo === g && (podeJornada || !nasceNaJornada(t.nome)),
+                    ).map((t) => (
                       <option key={t.nome} value={t.nome}>
                         {t.nome}
                       </option>
@@ -466,290 +495,318 @@ function Formulario({
           </>
         ) : null}
 
-        {tarefaOrigemId === undefined ? null : (
-          <p className="nota">Ligada à tarefa que você acabou de concluir.</p>
-        )}
-
-        {/* Fora de "+ Mais opções", como no protótipo: o agendamento enxuto é
-            "paciente, tipo, data, horário, responsável e campanha" (L2584). */}
-        <CampoDeCampanha valor={campanhaId} aoMudar={setCampanhaId} sugestao={sugestao} />
-
-        {grupos.length > 0 ? (
-          <div className="chips" role="group" aria-label="Para" style={{ marginBottom: 0 }}>
-            <button type="button" aria-pressed={!paraGrupo} onClick={() => setDestino('pessoa')}>
-              Para uma pessoa
-            </button>
-            <button
-              type="button"
-              aria-pressed={paraGrupo}
-              onClick={() => {
-                setDestino('grupo')
-                // Um grupo não "já fez": lançamento retroativo precisa de uma pessoa.
-                if (retro) setRetro(false)
+        {orcamento ? (
+          paciente === null ? (
+            <>
+              <p className="nota">Escolha a paciente para registrar o orçamento.</p>
+              <div className="botoes">
+                <a className="btn ghost" href="/hoje">
+                  Cancelar
+                </a>
+              </div>
+            </>
+          ) : (
+            <FormularioDeNovoOrcamento
+              key={paciente.id}
+              hoje={hoje}
+              podeValores={podeValores}
+              aoFechar={() => setTipo('')}
+              aoSalvar={async (corpoDoFormulario) => {
+                // O erro sobe para o formulário, que o mostra no próprio alerta.
+                const r = await criarOrcamentoDireto(paciente.id, corpoDoFormulario)
+                setRecado('Orçamento registrado. Indo para a ficha…')
+                // O mesmo destino do "Novo orçamento": o cartão, na ficha, onde
+                // moram Fechou, Follow-up e Perdeu. `assign` para a ficha buscar de novo.
+                window.location.assign(`/pacientes/${paciente.id}?tarefa=${r.tarefa.id}`)
               }}
-            >
-              Para um grupo
-            </button>
-          </div>
-        ) : null}
-
-        {paraGrupo ? (
-          <label className="campo">
-            Grupo
-            <select value={grupoId} onChange={(e) => setGrupoId(e.target.value)}>
-              <option value="">Selecione</option>
-              {grupos.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.nome}
-                </option>
-              ))}
-            </select>
-            <small>Quem for do grupo vê a tarefa e pode assumi-la.</small>
-          </label>
-        ) : (
-          <label className="campo">
-            Responsável por executar
-            <select value={responsavelId} onChange={(e) => setResponsavelId(e.target.value)}>
-              {ativos.some((p) => p.id === responsavelId) ? null : (
-                <option value="">Selecione</option>
-              )}
-              {ativos.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id === eu ? 'Eu mesma — ' : ''}
-                  {p.nome}
-                  {p.funcao === '' ? '' : ` (${p.funcao})`}
-                  {p.ativo ? '' : ' (inativa)'}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
-        <div className="par">
-          <label className="campo">
-            {retro ? 'Data de realização' : enxuto ? 'Data' : 'Prazo'}
-            <input
-              type="date"
-              required
-              value={data}
-              max={retro ? hoje : undefined}
-              onChange={(e) => setData(e.target.value)}
             />
-          </label>
-          <label className="campo">
-            Horário <small>(opcional)</small>
-            <input type="time" value={hora} onChange={(e) => setHora(e.target.value)} />
-          </label>
-        </div>
-
-        {enxuto ? (
-          <button
-            type="button"
-            className="link"
-            style={{ justifySelf: 'start' }}
-            onClick={() => setMaisOpcoes(true)}
-          >
-            + Mais opções (descrição, unidade, urgente, repetir)
-          </button>
+          )
         ) : (
           <>
-            <label className="campo">
-              {modo === 'paciente' ? (
-                <>
-                  Descrição <small>(opcional)</small>
-                </>
-              ) : (
-                'Descrição'
-              )}
-              <textarea
-                maxLength={400}
-                style={{ minHeight: 64 }}
-                value={descricao}
-                placeholder={
-                  modo === 'paciente'
-                    ? 'Ex.: Ligar para remarcar consulta'
-                    : 'Ex.: Fazer inventário do estoque da sala 1'
-                }
-                onChange={(e) => setDescricao(e.target.value)}
-              />
-              <small>
-                Registre só o necessário para executar. Não inclua dados clínicos do paciente.
-              </small>
-            </label>
+            {tarefaOrigemId === undefined ? null : (
+              <p className="nota">Ligada à tarefa que você acabou de concluir.</p>
+            )}
 
-            {modo === 'paciente' && unidades.length > 0 ? (
+            {/* Fora de "+ Mais opções", como no protótipo: o agendamento enxuto é
+                "paciente, tipo, data, horário, responsável e campanha" (L2584). */}
+            <CampoDeCampanha valor={campanhaId} aoMudar={setCampanhaId} sugestao={sugestao} />
+
+            {grupos.length > 0 ? (
+              <div className="chips" role="group" aria-label="Para" style={{ marginBottom: 0 }}>
+                <button type="button" aria-pressed={!paraGrupo} onClick={() => setDestino('pessoa')}>
+                  Para uma pessoa
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={paraGrupo}
+                  onClick={() => {
+                    setDestino('grupo')
+                    // Um grupo não "já fez": lançamento retroativo precisa de uma pessoa.
+                    if (retro) setRetro(false)
+                  }}
+                >
+                  Para um grupo
+                </button>
+              </div>
+            ) : null}
+
+            {paraGrupo ? (
               <label className="campo">
-                Unidade <small>(opcional)</small>
-                <select value={unidadeId} onChange={(e) => setUnidadeId(e.target.value)}>
-                  <option value="">Unidade principal da paciente</option>
-                  {unidades.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.nome}
+                Grupo
+                <select value={grupoId} onChange={(e) => setGrupoId(e.target.value)}>
+                  <option value="">Selecione</option>
+                  {grupos.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.nome}
+                    </option>
+                  ))}
+                </select>
+                <small>Quem for do grupo vê a tarefa e pode assumi-la.</small>
+              </label>
+            ) : (
+              <label className="campo">
+                Responsável por executar
+                <select value={responsavelId} onChange={(e) => setResponsavelId(e.target.value)}>
+                  {ativos.some((p) => p.id === responsavelId) ? null : (
+                    <option value="">Selecione</option>
+                  )}
+                  {ativos.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.id === eu ? 'Eu mesma — ' : ''}
+                      {p.nome}
+                      {p.funcao === '' ? '' : ` (${p.funcao})`}
+                      {p.ativo ? '' : ' (inativa)'}
                     </option>
                   ))}
                 </select>
               </label>
-            ) : null}
-
-            <label className="caixa">
-              <input
-                type="checkbox"
-                checked={retro}
-                disabled={paraGrupo}
-                onChange={(e) => marcarRetro(e.target.checked)}
-              />
-              <span>
-                Já foi realizada{' '}
-                <small>
-                  {paraGrupo
-                    ? '(só para uma pessoa: um grupo não registra o que já foi feito)'
-                    : '(lançamento retroativo · a tarefa nasce concluída)'}
-                </small>
-              </span>
-            </label>
-
-            {guardaPagamento ? (
-              <div className="painel">
-                <div className="pergunta">
-                  <span>Recebeu algum valor neste atendimento?</span>
-                  <div className="chips" role="group" aria-label="Houve pagamento">
-                    <button
-                      type="button"
-                      aria-pressed={!houvePagamento}
-                      onClick={() => setHouvePagamento(false)}
-                    >
-                      Não
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={houvePagamento}
-                      onClick={() => setHouvePagamento(true)}
-                    >
-                      Sim
-                    </button>
-                  </div>
-                </div>
-                {houvePagamento ? (
-                  <>
-                    <div className="par">
-                      <label className="campo">
-                        Valor recebido (R$)
-                        <input
-                          inputMode="decimal"
-                          placeholder="Ex.: 450,00"
-                          value={valor}
-                          onChange={(e) => setValor(e.target.value)}
-                        />
-                      </label>
-                      <FormasDePagamento
-                        estado={formas}
-                        aoMudar={setFormas}
-                        total={centavosDoTexto(valor)}
-                      />
-                    </div>
-                    <label className="campo">
-                      Valor em aberto (R$) <small>(opcional · o que ainda falta pagar)</small>
-                      <input
-                        inputMode="decimal"
-                        placeholder="Ex.: 300,00"
-                        value={aberto}
-                        onChange={(e) => setAberto(e.target.value)}
-                      />
-                    </label>
-                    <p className="nota">
-                      Fica registrado como recebimento deste atendimento. Não precisa lançar de
-                      novo em Recebimento.
-                    </p>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-
-            {retro ? (
-              <p className="nota">
-                Lançamento retroativo não se repete: a tarefa já aconteceu uma vez.
-              </p>
-            ) : (
-              <div className="painel">
-                <label className="campo">
-                  Repetir
-                  <select
-                    value={freq}
-                    onChange={(e) => {
-                      const escolhida = FREQUENCIAS.find((x) => x === e.target.value)
-                      setFreq(escolhida ?? '')
-                      if (escolhida !== undefined && ate === '') setAte(data)
-                    }}
-                  >
-                    <option value="">Não repete</option>
-                    {FREQUENCIAS.map((x) => (
-                      <option key={x} value={x}>
-                        {ROTULO_FREQUENCIA[x]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {freq === '' ? null : (
-                  <>
-                    <div className="par">
-                      {freq === 'ndias' ? (
-                        <label className="campo">
-                          A cada quantos dias
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            min={2}
-                            max={365}
-                            value={aCadaNDias}
-                            onChange={(e) => setACadaNDias(e.target.value)}
-                          />
-                        </label>
-                      ) : null}
-                      <label className="campo">
-                        Repetir até
-                        <input
-                          type="date"
-                          value={ate}
-                          min={data}
-                          onChange={(e) => setAte(e.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <p className="nota" aria-live="polite">
-                      {previa === null || ate === ''
-                        ? 'Informe até quando a tarefa se repete.'
-                        : previa.tipo === 'ok'
-                          ? `Serão criadas ${previa.valor.length} tarefas, de ${diaEmTexto(
-                              previa.valor[0] ?? data,
-                            )} a ${diaEmTexto(previa.valor[previa.valor.length - 1] ?? data)}.`
-                          : previa.erro.mensagem}
-                    </p>
-                    <p className="nota">
-                      No máximo <span className="num">{MAX_SERIE}</span> tarefas por série.
-                    </p>
-                  </>
-                )}
-              </div>
             )}
 
-            <label className="campo">
-              Observação <small>(opcional)</small>
-              <textarea
-                maxLength={300}
-                style={{ minHeight: 56 }}
-                value={obs}
-                onChange={(e) => setObs(e.target.value)}
-              />
-            </label>
+            <div className="par">
+              <label className="campo">
+                {retro ? 'Data de realização' : enxuto ? 'Data' : 'Prazo'}
+                <input
+                  type="date"
+                  required
+                  value={data}
+                  max={retro ? hoje : undefined}
+                  onChange={(e) => setData(e.target.value)}
+                />
+              </label>
+              <label className="campo">
+                Horário <small>(opcional)</small>
+                <input type="time" value={hora} onChange={(e) => setHora(e.target.value)} />
+              </label>
+            </div>
 
-            <label className="caixa">
-              <input
-                type="checkbox"
-                checked={urgente}
-                onChange={(e) => setUrgente(e.target.checked)}
-              />
-              <span>Marcar como urgente</span>
-            </label>
+            {enxuto ? (
+              <button
+                type="button"
+                className="link"
+                style={{ justifySelf: 'start' }}
+                onClick={() => setMaisOpcoes(true)}
+              >
+                + Mais opções (descrição, unidade, urgente, repetir)
+              </button>
+            ) : (
+              <>
+                <label className="campo">
+                  {modo === 'paciente' ? (
+                    <>
+                      Descrição <small>(opcional)</small>
+                    </>
+                  ) : (
+                    'Descrição'
+                  )}
+                  <textarea
+                    maxLength={400}
+                    style={{ minHeight: 64 }}
+                    value={descricao}
+                    placeholder={
+                      modo === 'paciente'
+                        ? 'Ex.: Ligar para remarcar consulta'
+                        : 'Ex.: Fazer inventário do estoque da sala 1'
+                    }
+                    onChange={(e) => setDescricao(e.target.value)}
+                  />
+                  <small>
+                    Registre só o necessário para executar. Não inclua dados clínicos do paciente.
+                  </small>
+                </label>
+
+                {modo === 'paciente' && unidades.length > 0 ? (
+                  <label className="campo">
+                    Unidade <small>(opcional)</small>
+                    <select value={unidadeId} onChange={(e) => setUnidadeId(e.target.value)}>
+                      <option value="">Unidade principal da paciente</option>
+                      {unidades.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.nome}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+
+                <label className="caixa">
+                  <input
+                    type="checkbox"
+                    checked={retro}
+                    disabled={paraGrupo}
+                    onChange={(e) => marcarRetro(e.target.checked)}
+                  />
+                  <span>
+                    Já foi realizada{' '}
+                    <small>
+                      {paraGrupo
+                        ? '(só para uma pessoa: um grupo não registra o que já foi feito)'
+                        : '(lançamento retroativo · a tarefa nasce concluída)'}
+                    </small>
+                  </span>
+                </label>
+
+                {guardaPagamento ? (
+                  <div className="painel">
+                    <div className="pergunta">
+                      <span>Recebeu algum valor neste atendimento?</span>
+                      <div className="chips" role="group" aria-label="Houve pagamento">
+                        <button
+                          type="button"
+                          aria-pressed={!houvePagamento}
+                          onClick={() => setHouvePagamento(false)}
+                        >
+                          Não
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={houvePagamento}
+                          onClick={() => setHouvePagamento(true)}
+                        >
+                          Sim
+                        </button>
+                      </div>
+                    </div>
+                    {houvePagamento ? (
+                      <>
+                        <div className="par">
+                          <label className="campo">
+                            Valor recebido (R$)
+                            <input
+                              inputMode="decimal"
+                              placeholder="Ex.: 450,00"
+                              value={valor}
+                              onChange={(e) => setValor(e.target.value)}
+                            />
+                          </label>
+                          <FormasDePagamento
+                            estado={formas}
+                            aoMudar={setFormas}
+                            total={centavosDoTexto(valor)}
+                          />
+                        </div>
+                        <label className="campo">
+                          Valor em aberto (R$) <small>(opcional · o que ainda falta pagar)</small>
+                          <input
+                            inputMode="decimal"
+                            placeholder="Ex.: 300,00"
+                            value={aberto}
+                            onChange={(e) => setAberto(e.target.value)}
+                          />
+                        </label>
+                        <p className="nota">
+                          Fica registrado como recebimento deste atendimento. Não precisa lançar de
+                          novo em Recebimento.
+                        </p>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {retro ? (
+                  <p className="nota">
+                    Lançamento retroativo não se repete: a tarefa já aconteceu uma vez.
+                  </p>
+                ) : (
+                  <div className="painel">
+                    <label className="campo">
+                      Repetir
+                      <select
+                        value={freq}
+                        onChange={(e) => {
+                          const escolhida = FREQUENCIAS.find((x) => x === e.target.value)
+                          setFreq(escolhida ?? '')
+                          if (escolhida !== undefined && ate === '') setAte(data)
+                        }}
+                      >
+                        <option value="">Não repete</option>
+                        {FREQUENCIAS.map((x) => (
+                          <option key={x} value={x}>
+                            {ROTULO_FREQUENCIA[x]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {freq === '' ? null : (
+                      <>
+                        <div className="par">
+                          {freq === 'ndias' ? (
+                            <label className="campo">
+                              A cada quantos dias
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={2}
+                                max={365}
+                                value={aCadaNDias}
+                                onChange={(e) => setACadaNDias(e.target.value)}
+                              />
+                            </label>
+                          ) : null}
+                          <label className="campo">
+                            Repetir até
+                            <input
+                              type="date"
+                              value={ate}
+                              min={data}
+                              onChange={(e) => setAte(e.target.value)}
+                            />
+                          </label>
+                        </div>
+                        <p className="nota" aria-live="polite">
+                          {previa === null || ate === ''
+                            ? 'Informe até quando a tarefa se repete.'
+                            : previa.tipo === 'ok'
+                              ? `Serão criadas ${previa.valor.length} tarefas, de ${diaEmTexto(
+                                  previa.valor[0] ?? data,
+                                )} a ${diaEmTexto(previa.valor[previa.valor.length - 1] ?? data)}.`
+                              : previa.erro.mensagem}
+                        </p>
+                        <p className="nota">
+                          No máximo <span className="num">{MAX_SERIE}</span> tarefas por série.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <label className="campo">
+                  Observação <small>(opcional)</small>
+                  <textarea
+                    maxLength={300}
+                    style={{ minHeight: 56 }}
+                    value={obs}
+                    onChange={(e) => setObs(e.target.value)}
+                  />
+                </label>
+
+                <label className="caixa">
+                  <input
+                    type="checkbox"
+                    checked={urgente}
+                    onChange={(e) => setUrgente(e.target.checked)}
+                  />
+                  <span>Marcar como urgente</span>
+                </label>
           </>
         )}
 
@@ -774,6 +831,8 @@ function Formulario({
             Cancelar
           </a>
         </div>
+          </>
+        )}
       </form>
 
       <Toast recado={recado} aoFechar={() => setRecado(null)} />

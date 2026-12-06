@@ -9,6 +9,8 @@ import {
   type ExclusaoDeTarefa,
   ExcluirTarefa,
   type FluxoDaTarefa,
+  nasceNaJornada,
+  ORCAMENTO_PELA_ROTA_PROPRIA,
   type ListaDeTarefas,
   type PrevisaoDeExclusao,
   type TarefaParaEditar,
@@ -126,6 +128,12 @@ export class TarefasController {
     recusarMarcadorDeLancamento(corpo)
     const dados = CriarTarefa.safeParse(corpo)
     if (!dados.success) throw new BadRequestException(primeiroErro(dados.error))
+    // "Orçamento enviado" por aqui nascia sem etapa, sem valor e sem histórico —
+    // invisível na Jornada, e a recepção o refazia (ADR 2026-12-06). A rota dele
+    // é `POST /v1/tarefas/orcamentos`; a tela já desvia, e o servidor garante.
+    if (dados.data.vinculo === 'paciente' && nasceNaJornada(dados.data.tipo)) {
+      throw new UnprocessableEntityException(ORCAMENTO_PELA_ROTA_PROPRIA)
+    }
     // `!` seguro: `SessaoGuard` é global e esta rota não é `@Publico()`.
     const c = req.contexto!
     // `autorDe(c).id` e não `c.ator`: `tarefas.responsavel_id` é NOT NULL e

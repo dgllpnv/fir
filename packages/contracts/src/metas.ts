@@ -1,8 +1,14 @@
 import {
   INDICADORES,
+  INDICADOR_MANUAL,
   type IndicadorDeMeta,
   MAX_METAS_POR_PESSOA_NO_MES,
-  tipoDoIndicador,
+  MAX_OBSERVACAO_DA_META,
+  MAX_PERCENTUAL_DA_META,
+  type TipoDeIndicador,
+  UNIDADES_DA_META_MANUAL,
+  UNIDADE_MANUAL_PADRAO,
+  tipoDaMeta,
 } from '@fir/domain'
 import { z } from 'zod'
 import { DiaCivil, Mes, Uuid, centavosNaSaida, dinheiroEmTexto } from './comum'
@@ -23,7 +29,8 @@ import { DiaCivil, Mes, Uuid, centavosNaSaida, dinheiroEmTexto } from './comum'
  *
  *   `metaEmDinheiro` / `realizadoEmDinheiro`  — centavos, **em
  *      `CAMPOS_MONETARIOS`**: o `RedacaoInterceptor` os apaga por nome de
- *      chave. Preenchidos só quando `tipo === 'valor'`.
+ *      chave. Preenchidos só quando `tipo === 'valor'` — `orc_valor` e, desde
+ *      a 0126, a meta MANUAL cuja unidade escolhida é reais.
  *
  *   `metaEmNumero` / `realizadoEmNumero`      — unidade ou ponto percentual,
  *      **fora** de `CAMPOS_MONETARIOS`: a recepcionista sem `valores` precisa
@@ -54,10 +61,11 @@ export const IndicadorDaMeta = z.enum(
   INDICADORES.map((i) => i.chave) as [IndicadorDeMeta, ...IndicadorDeMeta[]],
 )
 
-export const TipoDaMeta = z.enum(['qtd', 'valor', 'pct'])
+/** As três escalas — e as três unidades que a meta manual escolhe (0126). */
+export const TipoDaMeta = z.enum(UNIDADES_DA_META_MANUAL)
 
 /** Teto de pontos percentuais. Meta de 150% no prazo é erro de digitação. */
-const MAX_PERCENTUAL = 100
+const MAX_PERCENTUAL = MAX_PERCENTUAL_DA_META
 
 // ---------------------------------------------------------------------------
 // ESCRITA
@@ -82,13 +90,27 @@ const MAX_PERCENTUAL = 100
  * não erro de banco.
  */
 function refinarAlvoDaMeta(
-  d: { indicador: IndicadorDeMeta; nome: string; metaEmDinheiro: bigint | null; metaEmNumero: number | null },
+  d: {
+    indicador: IndicadorDeMeta
+    nome: string
+    unidade?: TipoDeIndicador | undefined
+    metaEmDinheiro: bigint | null
+    metaEmNumero: number | null
+  },
   ctx: z.RefinementCtx,
 ): void {
-  const tipo = tipoDoIndicador(d.indicador)
   const erra = (path: string, message: string): void => {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message })
   }
+
+  const manual = d.indicador === INDICADOR_MANUAL
+  // A UNIDADE É ESCOLHA SÓ DA MANUAL (0126). Na automática ela é do indicador,
+  // e uma segunda fonte para ela seria a meta de "Agendamentos" em reais.
+  if (!manual && d.unidade !== undefined) {
+    erra('unidade', 'A unidade só se escolhe na meta manual.')
+    return
+  }
+  const tipo = tipoDaMeta(d.indicador, manual ? unidadeDaManual(d.unidade) : null)
 
   if (tipo === 'valor') {
     if (d.metaEmNumero !== null) erra('metaEmNumero', 'Esta meta é em reais.')
@@ -103,10 +125,56 @@ function refinarAlvoDaMeta(
     }
   }
 
-  const manual = d.indicador === 'manual'
   if (manual && d.nome === '') erra('nome', 'Dê um nome à meta.')
   if (!manual && d.nome !== '') erra('nome', 'O nome só existe na meta manual.')
 }
+
+/**
+ * A unidade da manual quando o corpo não a diz: a PADRÃO, quantidade — o que
+ * toda meta manual era antes da 0126. É o que mantém o cliente antigo (que não
+ * manda `unidade`) gravando exatamente o que gravava.
+ */
+const unidadeDaManual = (u: TipoDeIndicador | undefined): TipoDeIndicador =>
+  u ?? UNIDADE_MANUAL_PADRAO
+
+/**
+ * A **"Observação / premiação"** da meta — texto livre, até 280 caracteres.
+ *
+ * `undefined` (campo ausente) = **não mexer**, e é o que a edição de quem não
+ * tem `valores` manda: a observação é REDIGIDA para essa pessoa (ver
+ * `MetaDePessoa.observacaoDaMeta`), e um corpo sem o campo não pode apagar o
+ * que ela não vê. `null` ou texto vazio = LIMPAR.
+ */
+const ObservacaoDaMetaNaEntrada = z
+  .string()
+  .trim()
+  .max(MAX_OBSERVACAO_DA_META, `A observação vai até ${MAX_OBSERVACAO_DA_META} caracteres.`)
+  .nullable()
+  .optional()
+  .transform((v) => (v === '' ? null : v))
+
+/**
+ * O que o serviço recebe: a unidade JÁ RESOLVIDA (`null` nas automáticas, a
+ * escolhida ou a padrão na manual). Resolver aqui, e não no serviço, é o que
+ * faz o `refinarAlvoDaMeta` e a gravação olharem a mesma unidade.
+ */
+const comUnidadeResolvida = <T extends { indicador: IndicadorDeMeta; unidade?: TipoDeIndicador | undefined }>(
+  d: T,
+): Omit<T, 'unidade'> & { unidade: TipoDeIndicador | null } => ({
+  ...d,
+  unidade: d.indicador === INDICADOR_MANUAL ? unidadeDaManual(d.unidade) : null,
+})
+
+/**
+ * O **KPI a que a meta serve como AÇÃO DA EQUIPE** (ADR
+ * 2026-12-06-acoes-da-equipe-no-indicador). `undefined` = não mexer no
+ * vínculo (é o que a edição pela tela Equipe manda); `null` = DESLIGAR.
+ *
+ * A borda só confere que é um uuid: existir, estar vivo e ser da clínica
+ * (422) e quem pede poder VER o KPI (403) é o serviço quem decide — a borda
+ * não lê o banco.
+ */
+const KpiDaMeta = Uuid.nullable().optional()
 
 export const SalvarMetaDePessoa = z
   .object({
@@ -114,13 +182,21 @@ export const SalvarMetaDePessoa = z
     indicador: IndicadorDaMeta,
     /** O nome da meta MANUAL. Vazio nas automáticas — o nome vem da tabela. */
     nome: z.string().trim().max(60).default(''),
-    /** Centavos. **Só** para `orc_valor`. */
+    /**
+     * A unidade da meta MANUAL — quantidade, reais ou percentual (0126).
+     * **Proibida** nas automáticas. Ausente na manual = quantidade.
+     */
+    unidade: TipoDaMeta.optional(),
+    /** Centavos. Para `orc_valor` e para a manual em reais. */
     metaEmDinheiro: dinheiroEmTexto.default(null),
-    /** Unidade ou ponto percentual. Para todos os outros oito. */
+    /** Unidade ou ponto percentual. Para todos os outros. */
     metaEmNumero: z.number().int().positive().nullable().default(null),
+    observacaoDaMeta: ObservacaoDaMetaNaEntrada,
+    kpiId: KpiDaMeta,
   })
   .strict()
   .superRefine(refinarAlvoDaMeta)
+  .transform(comUnidadeResolvida)
 export type SalvarMetaDePessoa = z.infer<typeof SalvarMetaDePessoa>
 
 /**
@@ -132,15 +208,25 @@ export type SalvarMetaDePessoa = z.infer<typeof SalvarMetaDePessoa>
  * serviço confere que ele bate com o da linha e recusa a troca (o indicador é
  * identidade da meta, não um campo editável).
  */
+/**
+ * A **unidade da manual** viaja na edição também, e pode MUDAR — mas só
+ * enquanto não há resultado lançado: o serviço recusa com 409 a troca numa
+ * meta com `realizado_lancado`, porque o número lançado está na escala antiga
+ * (15 avaliações viraria R$ 0,15).
+ */
 export const EditarMetaDePessoa = z
   .object({
     indicador: IndicadorDaMeta,
     nome: z.string().trim().max(60).default(''),
+    unidade: TipoDaMeta.optional(),
     metaEmDinheiro: dinheiroEmTexto.default(null),
     metaEmNumero: z.number().int().positive().nullable().default(null),
+    observacaoDaMeta: ObservacaoDaMetaNaEntrada,
+    kpiId: KpiDaMeta,
   })
   .strict()
   .superRefine(refinarAlvoDaMeta)
+  .transform(comUnidadeResolvida)
 export type EditarMetaDePessoa = z.infer<typeof EditarMetaDePessoa>
 
 /**
@@ -150,12 +236,26 @@ export type EditarMetaDePessoa = z.infer<typeof EditarMetaDePessoa>
  * declarado como zero, e os dois não são a mesma coisa: no protótipo,
  * `realizado: ''` devolve `null` e `realizado: 0` devolve `0` — medido.
  *
+ * **Exatamente um dos dois campos**, na escala da meta: `realizadoEmDinheiro`
+ * (centavos) na manual em reais, `realizadoEmNumero` nas outras. O serviço
+ * confere contra a unidade gravada (422 no campo errado) — a borda não lê o
+ * banco.
+ *
  * `.strict()` e sem `indicador`: a rota já sabe qual meta é pelo id. Um
  * `indicador` aqui seria a segunda fonte de uma verdade que a linha já tem.
  */
 export const LancarRealizado = z
-  .object({ realizadoEmNumero: z.number().int().min(0).nullable() })
+  .object({
+    realizadoEmNumero: z.number().int().min(0).nullable().optional(),
+    realizadoEmDinheiro: dinheiroEmTexto
+      .refine((v) => v === null || v >= 0n, 'O resultado não pode ser negativo.')
+      .optional(),
+  })
   .strict()
+  .refine(
+    (d) => (d.realizadoEmNumero === undefined) !== (d.realizadoEmDinheiro === undefined),
+    'Informe o resultado em um campo só.',
+  )
 export type LancarRealizado = z.infer<typeof LancarRealizado>
 
 /**
@@ -167,7 +267,9 @@ export type LancarRealizado = z.infer<typeof LancarRealizado>
  * metas iguais. O protótipo faz `if (!some(...)) push`, que perde a corrida
  * entre duas abas.
  *
- * O realizado lançado **não** é copiado — é resultado do mês de origem.
+ * O realizado lançado **não** é copiado — é resultado do mês de origem. A
+ * unidade da manual e a observação/premiação **são**: são parte da definição
+ * da meta, como o alvo.
  */
 export const CopiarMetas = z.object({ de: Mes }).strict()
 export type CopiarMetas = z.infer<typeof CopiarMetas>
@@ -229,6 +331,12 @@ export const MetaDePessoa = z
     indicador: IndicadorDaMeta,
     /** O nome a MOSTRAR: o da gestora na manual, o da tabela nas automáticas. */
     nome: z.string(),
+    /**
+     * A escala da meta: a do indicador nas automáticas, a UNIDADE ESCOLHIDA na
+     * manual (`tipoDaMeta`, 0126). É por ele que a tela sabe se a manual é em
+     * reais — e a manual em reais viaja em `...EmDinheiro`, redigida igual a
+     * `orc_valor`.
+     */
     tipo: TipoDaMeta,
     /** `false` só na `manual` — é ela que tem o campo de lançar resultado. */
     automatica: z.boolean(),
@@ -255,6 +363,28 @@ export const MetaDePessoa = z
      * `null` quando não há dado. Pode passar de 100.
      */
     percentual: z.number().int().nullable(),
+
+    /**
+     * A **"Observação / premiação"** — o que a pessoa ganha se bater a meta.
+     * `null` = sem observação, OU redigida.
+     *
+     * **Redigida sem `valores`** (está em `CAMPOS_MONETARIOS`), e o nome é
+     * próprio de propósito: a redação casa NOME DE CHAVE em qualquer
+     * profundidade de qualquer resposta, e `observacao` sozinho apagaria a
+     * observação do paciente, da despesa, da contagem… Premiação é
+     * remuneração — o mesmo motivo de `salario` não atravessar.
+     */
+    observacaoDaMeta: z.string().nullable(),
+
+    /**
+     * O KPI a que a meta serve como **ação da equipe**, com o nome para o
+     * "Ligada ao indicador …". `null` nos dois quando não há vínculo, quando
+     * o KPI foi arquivado (o vínculo fica no banco como histórico) ou quando
+     * quem lê não pode VER o KPI (`permissaoDoValor`, appsec C5) — o KPI que
+     * não existe para a pessoa não ganha nome aqui.
+     */
+    kpiId: Uuid.nullable(),
+    kpiNome: z.string().nullable(),
   })
   .strict()
 export type MetaDePessoa = z.infer<typeof MetaDePessoa>
@@ -319,6 +449,49 @@ export const MinhasMetas = z
   })
   .strict()
 export type MinhasMetas = z.infer<typeof MinhasMetas>
+
+/**
+ * **Ações da equipe** no detalhe do KPI (`GET
+ * /v1/indicadores/kpis/:id/acoes-da-equipe?mes=`; ADR
+ * 2026-12-06-acoes-da-equipe-no-indicador): as metas de pessoa do mês LIGADAS
+ * ao KPI.
+ *
+ * Cada ação É uma `MetaDePessoa` (montada pela MESMA função da aba Metas), e
+ * é isso que torna a redação idêntica: `metaEmDinheiro`, `realizadoEmDinheiro`
+ * e `observacaoDaMeta` saem pelo `RedacaoInterceptor` sem `valores`, e o
+ * `percentual` atravessa. Só o nome da pessoa é acrescentado.
+ */
+export const AcaoDaEquipe = MetaDePessoa.extend({
+  /** O nome da FICHA — de quem é a ação. */
+  pessoa: z.string(),
+})
+export type AcaoDaEquipe = z.infer<typeof AcaoDaEquipe>
+
+export const AcoesDaEquipe = z
+  .object({
+    kpiId: Uuid,
+    /** O mês pedido, ou o mês corrente da clínica (servidor, regra 24). */
+    mes: Mes,
+    /**
+     * `true` = quem pede não tem `pessoas.gerir`, e a lista traz SÓ as ações
+     * dela — a mesma régua de *Minhas metas*: sem a chave de RH, a meta da
+     * colega não atravessa por nenhuma porta, nem pela do indicador.
+     */
+    somenteAsMinhas: z.boolean(),
+    acoes: z.array(AcaoDaEquipe),
+    /**
+     * As fichas ATIVAS, para o campo "Pessoa" de "Nova ação com meta". Vazia
+     * quando `somenteAsMinhas` — quem não gere a equipe não cria meta dela.
+     */
+    pessoas: z.array(z.object({ fichaId: Uuid, nome: z.string() }).strict()),
+    maxMetasPorPessoa: z.number().int(),
+  })
+  .strict()
+export type AcoesDaEquipe = z.infer<typeof AcoesDaEquipe>
+
+/** `?mes=aaaa-mm`; ausente = o mês corrente da clínica. */
+export const ConsultaDeAcoesDaEquipe = z.object({ mes: Mes.optional() }).strict()
+export type ConsultaDeAcoesDaEquipe = z.infer<typeof ConsultaDeAcoesDaEquipe>
 
 // ---------------------------------------------------------------------------
 // CONVERSAS

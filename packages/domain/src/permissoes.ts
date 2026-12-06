@@ -290,6 +290,12 @@ export const CAMPOS_MONETARIOS = [
   // ---------------------------------------------------------------------
   'metaEmDinheiro',
   'realizadoEmDinheiro',
+  // A "Observação / premiação" da meta (0126): TEXTO, mas é remuneração — o
+  // prêmio por bater a meta. Nome próprio porque a redação casa nome exato em
+  // qualquer resposta: `observacao` apagaria a de paciente, despesa, contagem.
+  // Também é o nome da COLUNA (`observacao_da_meta`), então a trilha a redige
+  // sem remendo.
+  'observacaoDaMeta',
 
   // ---------------------------------------------------------------------
   // O ÉPICO 8: as CAMPANHAS e o PAINEL GERAL.

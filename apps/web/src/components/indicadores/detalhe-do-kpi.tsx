@@ -17,6 +17,7 @@ import { Modal } from '@/components/modal'
 import { chamar, ErroDaApi } from '@/lib/api'
 import { useDados } from '@/lib/dados'
 import { Selo } from './cartao-do-kpi'
+import { AcoesDaEquipeNaTela } from './acoes-da-equipe'
 import { ComposicaoNaTela, LancamentosNaTela } from './detalhe-composicao'
 import { GraficoDoDetalhe } from './detalhe-grafico'
 import {
@@ -262,6 +263,10 @@ export function DetalheDoKpiNaTela({
 
       {/* ------------------------------------------------ as duas colunas */}
       <div className="kd-colunas">
+        {/* As ações da equipe: as metas por pessoa ligadas a este KPI. A meta
+            do KPI continua uma só (ADR 2026-12-06-acoes-da-equipe-no-indicador). */}
+        <AcoesDaEquipeNaTela kpiId={k.id} kpiNome={k.nome} podeValores={tem('valores')} />
+
         <section aria-labelledby="kd-de-onde">
           <h3 id="kd-de-onde">De onde vem o número</h3>
           {k.origem === 'manual' ? (

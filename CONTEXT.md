@@ -700,6 +700,23 @@ Uma `Tarefa` com `kpi_id`: descrição, responsável e prazo, ligada ao KPI, nor
 
 Não é entidade nova: é tarefa, com todas as regras de tarefa.
 
+### `Ação da equipe`
+Uma meta por pessoa do mês (`metas_de_pessoa`) **ligada a um KPI** (`kpi_id`, 0127): a pessoa, a ação, o alvo, o realizado, o percentual e a premiação. É como "aumentar o ticket médio" se desdobra em três ou quatro ações de pessoas diferentes, sem o KPI ganhar uma segunda meta.
+
+**Invariantes:**
+- **O KPI continua com uma meta só.** A ação é meta da pessoa, não do KPI, e conta na média de atingimento dela.
+- Ligar exige o KPI vivo e da clínica, e que quem liga possa vê-lo (`indicadores` + a `permissaoDoValor` dele).
+- No detalhe do KPI, sem `pessoas.gerir` a pessoa vê só as próprias ações.
+- Arquivar o KPI não apaga o vínculo; a tela só mostra KPI vivo.
+
+Difere do `Plano de ação`: o plano é tarefa com prazo e sem alvo; a ação da equipe tem alvo e resultado.
+
+### `Unidade da meta manual`
+A escala da "Outra meta" (`unidade_manual`, 0126): **quantidade** (`qtd`), **valor** (`valor`, em centavos) ou **percentual** (`pct`, 0–100). Só existe na meta manual; nas automáticas a escala é a do indicador. Muda só antes do resultado lançado. A manual em valor é dinheiro como `orc_valor`: redigida sem `valores`, e escrevê-la exige `valores`.
+
+### `Observação / premiação da meta`
+O texto livre da meta de pessoa (`observacaoDaMeta`, até 280) — normalmente o que a pessoa ganha se bater a meta. **É remuneração**: está em `CAMPOS_MONETARIOS`, sai redigida sem `valores` (na tela e na trilha), e escrevê-la exige `valores`. Omitida na edição, não muda.
+
 ### `Relatório favorito`
 Um relatório salvo **pela clínica** (não pela pessoa) com os filtros preenchidos ("Inativos de tirzepatida há 4 meses"), para rodar de novo com um clique.
 

@@ -248,6 +248,24 @@ export const tipoQueNaoEhPagamento = NomeDeTipo.refine((t) => !ehPagamento(t), {
 })
 
 /**
+ * O tipo que só nasce pela rota do ORÇAMENTO DIRETO (`POST /v1/tarefas/orcamentos`,
+ * ADR 2026-12-06-orcamento-pela-nova-tarefa).
+ *
+ * Criado pela rota genérica, "Orçamento enviado" ficava sem `etapa`, sem valor e
+ * sem evento no histórico — fora da Jornada, da aba Orçamentos da ficha e dos
+ * "orçamentos para retomar" de Hoje. A recepção não o via e o refazia. A tela
+ * de Nova tarefa manda este tipo para a rota certa; o servidor recusa o resto.
+ *
+ * Fora do `CriarTarefa` de propósito: a recusa é 422 (o corpo é válido, a rota é
+ * que é a errada), e não o 400 de um campo mal preenchido.
+ */
+export const nasceNaJornada = (tipo: string): boolean =>
+  TIPOS.find((t) => t.nome === tipo)?.orcamento === true
+
+export const ORCAMENTO_PELA_ROTA_PROPRIA =
+  'Orçamento se registra em "Novo orçamento", com o valor, para entrar na Jornada (POST /v1/tarefas/orcamentos).'
+
+/**
  * O texto livre de um evento do fluxo (nota da transferência, motivo). ≤ 200 e
  * **a tela avisa**: "Não escreva nome de paciente nem dado de saúde" (L3). Nunca
  * em log, nunca em mensagem de erro.

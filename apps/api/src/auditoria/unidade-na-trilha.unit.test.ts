@@ -28,4 +28,45 @@ describe('comDinheiroNomeado (D-I7)', () => {
     expect(comDinheiroNomeado('metas_de_pessoa', null)).toBeNull()
     expect(comDinheiroNomeado('metas_de_pessoa', 'x')).toBe('x')
   })
+
+  describe('a meta manual com unidade (0126)', () => {
+    it('manual em reais: alvo E resultado saem com nome de dinheiro', () => {
+      expect(
+        comDinheiroNomeado('metas_de_pessoa', {
+          indicador: 'manual',
+          unidade_manual: 'valor',
+          alvo: 500000,
+          realizado_lancado: 120000,
+        }),
+      ).toEqual({ indicador: 'manual', unidade_manual: 'valor', metaEmDinheiro: 500000, realizadoEmDinheiro: 120000 })
+      expect((CAMPOS_MONETARIOS as readonly string[]).includes('realizadoEmDinheiro')).toBe(true)
+    })
+
+    it('manual em quantidade ou percentual fica como está', () => {
+      for (const unidade_manual of ['qtd', 'pct']) {
+        const linha = { indicador: 'manual', unidade_manual, alvo: 12, realizado_lancado: 3 }
+        expect(comDinheiroNomeado('metas_de_pessoa', linha)).toBe(linha)
+      }
+    })
+
+    it('cada lado do UPDATE que troca a unidade fala a sua', () => {
+      const de = { unidade_manual: 'valor', alvo: 500000 }
+      const para = { unidade_manual: 'qtd', alvo: 10 }
+      const meta = { indicador: 'manual', jaFoiEmReais: true }
+      expect(comDinheiroNomeado('metas_de_pessoa', de, meta)).toEqual({ unidade_manual: 'valor', metaEmDinheiro: 500000 })
+      expect(comDinheiroNomeado('metas_de_pessoa', para, meta)).toBe(para)
+    })
+
+    it('UPDATE parcial de manual: a história decide — um dia em reais, apaga', () => {
+      const linha = { alvo: 700 }
+      expect(comDinheiroNomeado('metas_de_pessoa', linha, { indicador: 'manual', jaFoiEmReais: true })).toEqual({
+        metaEmDinheiro: 700,
+      })
+      expect(comDinheiroNomeado('metas_de_pessoa', linha, { indicador: 'manual', jaFoiEmReais: false })).toBe(linha)
+    })
+
+    it('a observação/premiação já sai com o nome que a redação conhece', () => {
+      expect((CAMPOS_MONETARIOS as readonly string[]).includes('observacaoDaMeta')).toBe(true)
+    })
+  })
 })
