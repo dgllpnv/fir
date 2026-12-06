@@ -73,4 +73,13 @@ describe('a tela não decide dinheiro', () => {
   it('a observação só entra no corpo com `valores`', () => {
     expect(fonte).toMatch(/podeValores[^\n]*observacaoDaMeta/)
   })
+
+  // Em produção a seção mostrou "Use o mês no formato aaaa-mm.": a tela pedia
+  // `?v=0` para recarregar, e a consulta do servidor é `.strict()` (só `mes`).
+  it('a leitura da seção não manda parâmetro além de `mes`', () => {
+    const leitura = fonte.match(/acoes-da-equipe[^`]*`/)?.[0] ?? ''
+    expect(leitura).toContain('acoes-da-equipe')
+    expect(leitura).not.toMatch(/[?&]v=/)
+    expect(fonte).not.toMatch(/setVersao/)
+  })
 })

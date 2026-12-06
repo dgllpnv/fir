@@ -83,9 +83,11 @@ export function corpoDaAcao(
  */
 export function AcoesDaEquipeNaTela({ kpiId, kpiNome, podeValores }: { kpiId: string; kpiNome: string; podeValores: boolean }) {
   const [mes, setMes] = useState<string | null>(null)
-  const [versao, setVersao] = useState(0)
+  // Só `?mes=` vai na consulta: o servidor valida com `.strict()` e recusa
+  // qualquer outro parâmetro (um `?v=` de recarga derrubou a seção em
+  // produção). Recarregar é pelo `recarregar()` do próprio `useDados`.
   const dados = useDados<AcoesDaEquipe>(
-    `v1/indicadores/kpis/${kpiId}/acoes-da-equipe?${mes === null ? '' : `mes=${mes}&`}v=${versao}`,
+    `v1/indicadores/kpis/${kpiId}/acoes-da-equipe${mes === null ? '' : `?mes=${mes}`}`,
   )
   const [criando, setCriando] = useState(false)
   const [salvando, setSalvando] = useState(false)
@@ -99,7 +101,7 @@ export function AcoesDaEquipeNaTela({ kpiId, kpiNome, podeValores }: { kpiId: st
     setRecado(null)
     try {
       await fn()
-      setVersao((v) => v + 1)
+      dados.recarregar()
       setRecado(texto)
     } catch (x) {
       setRecado(x instanceof ErroDaApi ? x.message : 'Não consegui salvar. Confira a conexão.')
@@ -193,7 +195,7 @@ export function AcoesDaEquipeNaTela({ kpiId, kpiNome, podeValores }: { kpiId: st
           aoFechar={() => setCriando(false)}
           aoSalvo={(texto) => {
             setCriando(false)
-            setVersao((v) => v + 1)
+            dados.recarregar()
             setRecado(texto)
           }}
         />
