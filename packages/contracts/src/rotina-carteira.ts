@@ -126,12 +126,38 @@ export type RotinaCarteiraSalvaSaida = z.infer<typeof RotinaCarteiraSalvaSaida>
 
 export const SecaoDaTarefaCarteira = z.enum(['vencidas', 'hoje', 'proximos7', 'adiante'])
 
+/** Um instante já no fuso da carteira (servidor, regra 22): "07/12 às 09:12" é só formatar. */
+const InstanteDaCarteira = z.object({ dia: DiaCivil, hora: z.string().regex(/^\d{2}:\d{2}$/) })
+
+/**
+ * **O FORMULÁRIO DA FRENTE** (W3; ADR 2026-12-07-formularios-dos-parceiros-na-tarefa).
+ *
+ * Só nas caixas com frente de uma tarefa de cliente. Nenhum valor da planilha
+ * atravessa — só QUANDO o parceiro respondeu — e nenhum telefone: o
+ * WhatsApp é montado no servidor pelo modal de mensagem, como em todo envio.
+ */
+export const FormularioDaFrente = z.object({
+  situacao: z.enum(['respondido', 'nao_respondido', 'sem_planilha']),
+  respondidoEm: InstanteDaCarteira.nullable(),
+  /** A última leitura da planilha do cliente; `null` sem planilha ou nunca lida. */
+  lidaEm: InstanteDaCarteira.nullable(),
+  /** O nome do parceiro da frente, do cadastro; `null` quando não informado. */
+  parceiro: z.string().nullable(),
+  temWhatsapp: z.boolean(),
+  /** O parceiro pediu para não receber mensagens (A37): sem botão. */
+  naoContatar: z.boolean(),
+  /** A última mensagem desta frente nesta tarefa que alguém CONFIRMOU ter enviado (PP-6). */
+  ultimoEnvioEm: InstanteDaCarteira.nullable(),
+})
+export type FormularioDaFrente = z.infer<typeof FormularioDaFrente>
+
 export const ItemDaTarefaCarteira = z.object({
   id: Uuid,
   rotulo: z.string(),
   clienteCarteiraId: Uuid.nullable(),
   frente: Frente.nullable(),
   feito: z.boolean(),
+  formulario: FormularioDaFrente.nullable(),
 })
 export type ItemDaTarefaCarteira = z.infer<typeof ItemDaTarefaCarteira>
 

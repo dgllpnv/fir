@@ -1,6 +1,7 @@
 import { type PlanilhaInterpretada, type Relogio, escolherAbasDaPlanilha, interpretarPlanilha } from '@fir/domain'
 import type { BancoService } from '../../banco/banco.service'
 import { FUSO_DA_CARTEIRA } from '../fuso-da-carteira'
+import { marcarFormulariosRespondidos } from './formularios-da-tarefa'
 import type { LeitorDePlanilha } from './leitor-de-planilha'
 
 /**
@@ -93,7 +94,7 @@ export class LeituraDePlanilhas {
       fusoDaPlanilha: estrutura.valor.fuso ?? fusoDaClinica,
       fusoDaClinica,
     })
-    await this.banco.nasTabelasDaCarteiraComEscopo('geral', null, (c) =>
+    const gravou = await this.banco.nasTabelasDaCarteiraComEscopo('geral', null, (c) =>
       c.query(
         `UPDATE planilhas_do_cliente
             SET resultado = $3::jsonb, lida_em = $4, erro = NULL
@@ -101,7 +102,26 @@ export class LeituraDePlanilhas {
         [alvo.cliente_carteira_id, alvo.spreadsheet_id, JSON.stringify(resultado), this.relogio.agora()],
       ),
     )
+    if ((gravou.rowCount ?? 0) > 0) await this.marcarRespondidos(alvo.cliente_carteira_id, resultado)
     return { tipo: 'lida' }
+  }
+
+  /**
+   * As caixas das tarefas de envio cujo parceiro respondeu (W3). Em transação
+   * própria, DEPOIS da fotografia gravada: uma falha aqui não perde a leitura
+   * — a próxima rodada tenta de novo, e marcar é idempotente.
+   */
+  private async marcarRespondidos(clienteCarteiraId: string, planilha: PlanilhaInterpretada): Promise<void> {
+    try {
+      const n = await this.banco.nasTabelasDaCarteiraComEscopo('geral', null, (c) =>
+        marcarFormulariosRespondidos(c, clienteCarteiraId, planilha),
+      )
+      if (n > 0) console.info(`[carteira:planilhas] cliente ${clienteCarteiraId}: ${n} frente(s) marcada(s) como respondida(s)`)
+    } catch (e) {
+      console.error(
+        `[carteira:planilhas] cliente ${clienteCarteiraId}: falha ao marcar as frentes (${e instanceof Error ? e.name : 'erro'})`,
+      )
+    }
   }
 
   /** Falha não apaga a última fotografia boa: a tela mostra o erro E o que já se sabia. */

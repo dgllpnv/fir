@@ -3,6 +3,8 @@
 import type { ClienteCarteiraNaLista, TarefaCarteira, TarefaCarteiraSaida } from '@fir/contracts'
 import { useState } from 'react'
 import { chamar, ErroDaApi } from '@/lib/api'
+import { emTexto, FormularioDaFrenteNaTarefa } from './formulario-da-frente'
+import { MensagemWhatsApp } from './mensagem-whatsapp'
 import { diaMes, nomeDaPessoa, type Pessoa } from './rotina-pecas'
 
 const RECORRENCIA: Record<TarefaCarteira['recorrencia'], string> = {
@@ -63,7 +65,14 @@ export function CartaoDeTarefa({
       feita ? 'Tarefa reaberta' : r.proxima !== null ? 'Concluída. Próxima criada' : 'Tarefa concluída',
     )
 
+  const [mensagem, setMensagem] = useState<{ itemId: string; chave: 'formulario' | 'cobranca' } | null>(null)
+  const frenteDaMensagem = mensagem === null ? null : (tarefa.itens.find((i) => i.id === mensagem.itemId)?.frente ?? null)
+  const [enviados, setEnviados] = useState<Record<string, string>>({})
   const itensFeitos = tarefa.itens.filter((i) => i.feito).length
+  // Uma planilha por cliente: a última leitura é a mesma em todas as frentes.
+  // `undefined` = tarefa sem formulário (não diz nada); `null` = nunca lida.
+  const comFormulario = tarefa.itens.filter((i) => i.formulario !== null)
+  const leitura = comFormulario.length === 0 ? undefined : (comFormulario[0]!.formulario!.lidaEm ?? null)
   const tipo = TIPO[tarefa.tipo]
 
   return (
@@ -110,21 +119,53 @@ export function CartaoDeTarefa({
         {!feita && tarefa.itens.length > 0 ? (
           <div className="rot-int-itens">
             {tarefa.itens.map((i) => (
-              <label key={i.id} className="rot-int-item">
-                <input
-                  type="checkbox"
-                  checked={i.feito}
-                  disabled={enviando}
-                  onChange={(e) =>
-                    void enviar(`v1/carteira/tarefas-internas/${tarefa.id}/itens/${i.id}`, { feito: e.target.checked }, (r) =>
-                      r.tarefa.status === 'concluida' ? 'Todos conferidos. Tarefa concluída' : 'Marcado',
-                    )
-                  }
-                />
-                <span>{i.rotulo}</span>
-              </label>
+              <div key={i.id}>
+                <label className="rot-int-item">
+                  <input
+                    type="checkbox"
+                    checked={i.feito}
+                    disabled={enviando}
+                    onChange={(e) =>
+                      void enviar(`v1/carteira/tarefas-internas/${tarefa.id}/itens/${i.id}`, { feito: e.target.checked }, (r) =>
+                        r.tarefa.status === 'concluida' ? 'Todos conferidos. Tarefa concluída' : 'Marcado',
+                      )
+                    }
+                  />
+                  <span>
+                    {i.rotulo}
+                    {i.formulario?.parceiro ? <span className="rot-int-form-mudo"> · {i.formulario.parceiro}</span> : null}
+                  </span>
+                </label>
+                {i.formulario !== null && tarefa.clienteCarteiraId !== null && i.frente !== null ? (
+                  <FormularioDaFrenteNaTarefa
+                    formulario={i.formulario}
+                    feito={i.feito}
+                    enviadoNoDia={enviados[i.id] ?? null}
+                    aoEnviar={(chave) => setMensagem({ itemId: i.id, chave })}
+                  />
+                ) : null}
+              </div>
             ))}
+            {leitura !== undefined ? (
+              <p className="rot-int-form-mudo">
+                {leitura === null ? 'A planilha deste cliente ainda não foi lida.' : `Planilha lida em ${emTexto(leitura)}.`}
+              </p>
+            ) : null}
           </div>
+        ) : null}
+
+        {mensagem !== null && tarefa.clienteCarteiraId !== null && frenteDaMensagem !== null ? (
+          <MensagemWhatsApp
+            destino={{
+              para: 'cliente',
+              clienteId: tarefa.clienteCarteiraId,
+              chave: mensagem.chave,
+              tarefaInternaId: tarefa.id,
+              frente: frenteDaMensagem,
+            }}
+            aoFechar={() => setMensagem(null)}
+            aoConfirmarEnvio={(envio) => setEnviados((e) => ({ ...e, [mensagem.itemId]: envio.envioConfirmadoNoDia }))}
+          />
         ) : null}
 
         {painel === 'transferir' ? (

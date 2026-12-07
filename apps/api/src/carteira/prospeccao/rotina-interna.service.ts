@@ -49,6 +49,7 @@ import type pg from 'pg'
 import { BancoService } from '../../banco/banco.service'
 import { RELOGIO, type Relogio } from '../../comum/relogio'
 import { FUSO_DA_CARTEIRA } from '../fuso-da-carteira'
+import { formulariosDasTarefas } from '../planilhas/formularios-da-tarefa'
 import { type LinhaDeClinica, umPorClinica } from '../um-por-clinica'
 import {
   FK_VIOLADA,
@@ -1122,6 +1123,7 @@ async function carregarItens(c: pg.PoolClient, ids: readonly string[]): Promise<
        FROM itens_de_tarefa_interna WHERE tarefa_interna_id = ANY($1) ORDER BY ordem`,
     [ids],
   )
+  const formularios = r.rows.some((i) => i.frente !== null) ? await formulariosDasTarefas(c, ids) : new Map()
   for (const i of r.rows) {
     const l = mapa.get(i.tarefa_interna_id) ?? []
     l.push({
@@ -1130,6 +1132,7 @@ async function carregarItens(c: pg.PoolClient, ids: readonly string[]): Promise<
       clienteCarteiraId: i.cliente_carteira_id,
       frente: i.frente as ItemDaTarefaCarteira['frente'],
       feito: i.feito,
+      formulario: formularios.get(i.id) ?? null,
     })
     mapa.set(i.tarefa_interna_id, l)
   }
