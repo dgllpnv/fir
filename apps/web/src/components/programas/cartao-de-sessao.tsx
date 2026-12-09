@@ -8,7 +8,7 @@ import { postarComConfirmacao } from '@/lib/dialogo-de-confirmacao'
 import { centavosDoTexto } from '@/lib/dinheiro-digitado'
 import { corpoDaForma, estadoInicialDasFormas } from '@/lib/partes-do-pagamento'
 import { FormasDePagamento, partesFecham } from '../formas-de-pagamento'
-import { diaEmTexto, linkDeWhatsApp } from '@/lib/formato'
+import { diaCurto, diaEmTexto, linkDeWhatsApp } from '@/lib/formato'
 import { ICONE_CHECK, ICONE_WHATSAPP } from '@/lib/icones'
 import { AvisoDeSaldo } from './aviso-de-saldo'
 
@@ -50,6 +50,25 @@ type Props = {
   readonly semPaciente?: boolean
 }
 
+/**
+ * A data que o cartão mostra. Sessão aberta: o prazo (e a hora marcada).
+ * Sessão realizada: o DIA EM QUE FOI FEITA — é o que a equipe precisa ver, e
+ * sem isso ela anotava "Realizada 01/12" na observação. Quando foi feita em
+ * outro dia, o prazo original aparece ao lado, para não sumir.
+ */
+export function dataDoCartao(t: SessaoNaAgenda['tarefa']): {
+  readonly texto: string
+  readonly prazoOriginal: string | null
+} {
+  if (t.status === 'concluida' && t.realizadaEm !== null) {
+    return {
+      texto: diaEmTexto(t.realizadaEm),
+      prazoOriginal: t.realizadaEm === t.prazo ? null : diaCurto(t.prazo),
+    }
+  }
+  return { texto: `${diaEmTexto(t.prazo)}${t.hora === null ? '' : ` · ${t.hora}`}`, prazoOriginal: null }
+}
+
 export function CartaoDeSessao({
   item,
   hoje,
@@ -65,6 +84,7 @@ export function CartaoDeSessao({
   const feita = t.status === 'concluida'
   const cancelada = t.status === 'cancelada'
   const whats = linkDeWhatsApp(t.pacienteTelefone)
+  const data = dataDoCartao(t)
 
   async function aoTocarNoCirculo() {
     if (ocupado) return
@@ -127,12 +147,12 @@ export function CartaoDeSessao({
 
         <div className="metalinha">
           <span>{t.responsavelNome}</span>
-          <span className="num">
-            {diaEmTexto(t.prazo)}
-            {t.hora === null ? '' : ` · ${t.hora}`}
-          </span>
+          <span className="num">{data.texto}</span>
           {t.atrasada ? <span className="pill alerta">Atrasada</span> : null}
           {feita ? <span className="pill bom">Realizada</span> : null}
+          {data.prazoOriginal === null ? null : (
+            <span className="num">prazo era {data.prazoOriginal}</span>
+          )}
           {cancelada ? <span className="pill">Cancelada</span> : null}
           {t.pagamento === null ? null : (
             <span className="valor">{formatarDinheiro(emCentavos(t.pagamento.valor))}</span>

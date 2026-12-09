@@ -4,7 +4,7 @@ import type { PainelDeProgramas, ProgramaNaLista, SessaoNaAgenda } from '@fir/co
 import { FILTROS_DE_SITUACAO } from '@fir/contracts'
 import { formatarDinheiro } from '@fir/ui'
 import Link from 'next/link'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   CartaoDeSessao,
   concluirSessao,
@@ -138,6 +138,7 @@ export function TelaProgramas({ podeReceber }: Props) {
                   <Faixa
                     titulo="Sessões atrasadas"
                     atencao
+                    recolhivel
                     nota="Ficam aqui até serem realizadas. Paciente com sessão atrasada é risco de abandono do programa."
                     itens={d.agenda.atrasadas}
                     {...{ podeReceber, concluir, reabrir }}
@@ -255,12 +256,13 @@ function Indicadores({ d }: { d: PainelDeProgramas['indicadores'] }) {
   )
 }
 
-function Faixa({
+export function Faixa({
   titulo,
   nota,
   itens,
   vazio,
   atencao,
+  recolhivel,
   podeReceber,
   concluir,
   reabrir,
@@ -271,17 +273,46 @@ function Faixa({
   itens: readonly SessaoNaAgenda[]
   vazio?: string
   atencao?: boolean
+  /** A setinha que recolhe a faixa (pedido da diretoria, 08/12): com 27 atrasadas, o resto da agenda some lá embaixo. */
+  recolhivel?: boolean
   podeReceber: boolean
   concluir: (id: string, dados: DadosDaSessao) => Promise<void>
   reabrir: (id: string) => Promise<void>
   hojeDoServidor: string
 }) {
+  // Aberta por padrão; quem recolhe encontra recolhida na próxima visita, como
+  // o "Pendentes" da versão anterior (`S.pendAberto`). A escolha é só deste
+  // aparelho (`localStorage`, sem dado de paciente), lida depois de montar
+  // para o HTML do servidor e o do navegador serem iguais. `<details>`
+  // nativo: o mesmo `grupo-recolhido` de Contas.
+  const chave = `fir:faixa-recolhida:${titulo}`
+  const [aberta, setAberta] = useState(true)
+  useEffect(() => {
+    if (recolhivel !== true) return
+    try {
+      if (localStorage.getItem(chave) === '1') setAberta(false)
+    } catch {
+      // Janela anônima com armazenamento bloqueado: fica aberta.
+    }
+  }, [chave, recolhivel])
+  const alternar = (abrir: boolean) => {
+    setAberta(abrir)
+    try {
+      if (abrir) localStorage.removeItem(chave)
+      else localStorage.setItem(chave, '1')
+    } catch {
+      // Sem armazenamento: vale só nesta visita.
+    }
+  }
   if (itens.length === 0 && vazio === undefined) return null
-  return (
-    <div className={atencao === true ? 'grupo atencao' : 'grupo'}>
-      <h3>
-        {titulo} <span className={atencao === true ? 'contador atraso num' : 'contador num'}>{itens.length}</span>
-      </h3>
+  const classe = atencao === true ? 'grupo atencao' : 'grupo'
+  const cabeca = (
+    <h3>
+      {titulo} <span className={atencao === true ? 'contador atraso num' : 'contador num'}>{itens.length}</span>
+    </h3>
+  )
+  const corpo = (
+    <>
       {nota === undefined ? null : <p className="nota">{nota}</p>}
       {itens.length === 0 ? (
         <Vazio>
@@ -301,6 +332,25 @@ function Faixa({
           />
         ))
       )}
+    </>
+  )
+  return recolhivel === true ? (
+    <details
+      className={`${classe} grupo-recolhido`}
+      open={aberta}
+      onToggle={(e) => {
+        // O `open` muda também quando a leitura do aparelho recolhe: só grava
+        // quando difere do estado (foi a pessoa que tocou).
+        if (e.currentTarget.open !== aberta) alternar(e.currentTarget.open)
+      }}
+    >
+      <summary>{cabeca}</summary>
+      {corpo}
+    </details>
+  ) : (
+    <div className={classe}>
+      {cabeca}
+      {corpo}
     </div>
   )
 }

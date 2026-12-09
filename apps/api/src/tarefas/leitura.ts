@@ -176,6 +176,9 @@ export const SELECT_TAREFA = `
          t.contato_id, pc.nome AS contato_nome,
          t.descricao, t.prazo::text AS prazo, t.hora::text AS hora, t.prioridade, t.status,
          t.concluida_em, t.criada_em,
+         -- O dia da realização no fuso DA CLÍNICA (regra 22): concluída às 22h
+         -- em Salvador ainda é o mesmo dia lá, e já é o seguinte em UTC.
+         (t.concluida_em AT TIME ZONE cl.fuso)::date::text AS realizada_em,
          t.paciente_id, pa.nome AS paciente_nome,
          -- Paciente DESATIVADO não entrega o telefone em lista nenhuma (I3,
          -- LGPD): o nome e a tarefa continuam, o canal de contato não.
@@ -214,6 +217,7 @@ export const SELECT_TAREFA = `
          ${PARTES_EM_JSON} AS rec_partes,
          r.tipo AS rec_tipo, r.recebido_em AS rec_recebido_em
     FROM tarefas t
+    JOIN clinicas cl ON cl.id = t.clinica_id
     JOIN pessoas ps ON ps.id = t.solicitante_id
     LEFT JOIN pessoas pr ON pr.id = t.responsavel_id
     LEFT JOIN grupos_da_equipe gr ON gr.id = t.grupo_id AND gr.clinica_id = t.clinica_id
@@ -240,6 +244,7 @@ export type LinhaDeTarefa = {
   prioridade: 'normal' | 'urgente'
   status: 'aberta' | 'concluida' | 'cancelada'
   concluida_em: Date | null
+  realizada_em: string | null
   criada_em: Date
   paciente_id: string | null
   paciente_nome: string | null
@@ -326,6 +331,7 @@ export const paraSaida = (l: LinhaDeTarefa): TarefaNaLista => ({
   prioridade: l.prioridade,
   status: l.status,
   concluidaEm: l.concluida_em === null ? null : l.concluida_em.toISOString(),
+  realizadaEm: l.realizada_em,
   criadaEm: l.criada_em.toISOString(),
   pacienteId: l.paciente_id,
   pacienteNome: l.paciente_nome,

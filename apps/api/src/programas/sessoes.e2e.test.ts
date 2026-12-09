@@ -216,6 +216,19 @@ describe('concluir a sessão — a reprogramação', () => {
     expect(s[1]!.prazo).toBe('2026-09-14')
   })
 
+  it('a ficha traz o DIA em que a sessão foi feita (realizadaEm), além do prazo', async () => {
+    // Pedido da diretoria (vídeo de 08/12): a sessão realizada mostrava só o
+    // prazo, e a equipe anotava "Realizada 01/12" na observação.
+    const p = await programaSemanal()
+    await concluirSessao(p.sessoes[1]!.id, { em: '2026-09-25', reprogramar: false }).expect(200)
+    const r = await pegar(c, `/v1/programas/${p.id}`, {}, 'beatriz')
+    expect(r.statusCode, JSON.stringify(r.body)).toBe(200)
+    const agenda = (r.body as { itens: { agenda: { id: string; prazo: string; realizadaEm: string | null }[] }[] })
+      .itens.flatMap((i) => i.agenda)
+    expect(agenda.find((t) => t.id === p.sessoes[1]!.id)).toMatchObject({ prazo: '2026-09-14', realizadaEm: '2026-09-25' })
+    expect(agenda.find((t) => t.id === p.sessoes[2]!.id)).toMatchObject({ realizadaEm: null })
+  })
+
   it('A CASCATA usa o intervalo DO FILHO, não o do pai', async () => {
     const p = await programaEncadeado()
     // i1 2ª (prazo 10/08) realizada em 20/08 → i1 vira …27/08, 03/09.

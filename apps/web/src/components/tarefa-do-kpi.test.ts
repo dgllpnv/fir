@@ -34,6 +34,7 @@ const base: TarefaNaLista = {
   prioridade: 'normal',
   status: 'aberta',
   concluidaEm: null,
+  realizadaEm: null,
   criadaEm: '2026-11-10T12:00:00.000Z',
   pacienteId: null,
   pacienteNome: null,

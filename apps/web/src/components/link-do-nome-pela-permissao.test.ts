@@ -65,6 +65,7 @@ const tarefa: TarefaNaLista = {
   prioridade: 'normal',
   status: 'aberta',
   concluidaEm: null,
+  realizadaEm: null,
   criadaEm: '2026-10-24T12:00:00.000Z',
   pacienteId: PACIENTE,
   pacienteNome: 'Ana Lúcia Souza',

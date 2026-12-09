@@ -270,8 +270,7 @@ details.filtros[open] > summary::after { transform: rotate(-135deg) translateY(-
   transform: rotate(-45deg);
 }
 .grupo-recolhido[open] > summary { margin-bottom: 10px; }
-.grupo-recolhido[open] > summary > h3::after { transform: rotate(45deg); }
-.grupo > h3 {
+.grupo-recolhido[open] > summary > h3::after { transform: rotate(45deg); }.grupo > h3 {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -909,7 +908,8 @@ table.lista th.direita, table.lista td.direita { text-align: right; }
 .evolucao li .muted { color: var(--muted); }
 
 /* O grupo que pede ação: "Recontatar". Marca de borda, não fundo colorido. */
-.grupo.atencao > h3 { color: var(--bad); }
+.grupo.atencao > h3,
+.grupo.atencao > summary > h3 { color: var(--bad); }
 
 /* ===================== A TELA JORNADA DO PACIENTE =====================
    O funil, os KPIs e as sete colunas. Tudo chega contado do servidor; aqui só

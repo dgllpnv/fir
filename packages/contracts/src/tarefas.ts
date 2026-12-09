@@ -626,6 +626,12 @@ export const TarefaNaLista = z.object({
   prioridade: z.enum(['normal', 'urgente']),
   status: z.enum(['aberta', 'concluida', 'cancelada']),
   concluidaEm: z.string().nullable(),
+  /**
+   * O DIA em que foi feita, no fuso da clínica (`concluidaEm` convertido no
+   * servidor). Pode diferir do `prazo`: a sessão do dia 08 aplicada no dia 07.
+   * `null` enquanto não concluída.
+   */
+  realizadaEm: DiaCivil.nullable(),
   criadaEm: z.string(),
   pacienteId: Uuid.nullable(),
   pacienteNome: z.string().nullable(),
