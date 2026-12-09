@@ -76,13 +76,18 @@ describe('respostaDoFormulario', () => {
     expect(respostaDoFormulario(p, 'comercial', SEMANA)).toEqual({ situacao: 'nao_respondido', respondidoEm: null })
   })
 
-  it('a frente de outra aba não conta: cada frente olha só a sua', () => {
+  it('a planilha não tem a aba da frente: não dá para saber (nunca "não respondeu")', () => {
     const p = planilha(aba('financeiro', [linha(SEMANA, '2026-12-04T13:00:00.000Z')]))
-    expect(respostaDoFormulario(p, 'marketing', SEMANA).situacao).toBe('nao_respondido')
+    expect(respostaDoFormulario(p, 'marketing', SEMANA)).toEqual({ situacao: 'sem_aba', respondidoEm: null })
   })
 
-  it('aba não encontrada na planilha lida: não respondeu (a aba Indicadores mostra o porquê)', () => {
+  it('aba da frente não encontrada na planilha lida: não dá para saber', () => {
     const p = planilha(aba('trafego', [linha(SEMANA, '2026-12-04T13:00:00.000Z')], null))
-    expect(respostaDoFormulario(p, 'trafego', SEMANA).situacao).toBe('nao_respondido')
+    expect(respostaDoFormulario(p, 'trafego', SEMANA).situacao).toBe('sem_aba')
+  })
+
+  it('aba achada e vazia: não respondeu', () => {
+    const p = planilha(aba('marketing', []))
+    expect(respostaDoFormulario(p, 'marketing', SEMANA).situacao).toBe('nao_respondido')
   })
 })

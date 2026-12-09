@@ -137,7 +137,8 @@ const InstanteDaCarteira = z.object({ dia: DiaCivil, hora: z.string().regex(/^\d
  * WhatsApp é montado no servidor pelo modal de mensagem, como em todo envio.
  */
 export const FormularioDaFrente = z.object({
-  situacao: z.enum(['respondido', 'nao_respondido', 'sem_planilha']),
+  /** `sem_parceiro`: a frente não tem parceiro com formulário cadastrado — "não se aplica", e o sistema marca a caixa. */
+  situacao: z.enum(['respondido', 'nao_respondido', 'sem_planilha', 'sem_aba', 'sem_parceiro']),
   respondidoEm: InstanteDaCarteira.nullable(),
   /** A última leitura da planilha do cliente; `null` sem planilha ou nunca lida. */
   lidaEm: InstanteDaCarteira.nullable(),
@@ -146,7 +147,11 @@ export const FormularioDaFrente = z.object({
   temWhatsapp: z.boolean(),
   /** O parceiro pediu para não receber mensagens (A37): sem botão. */
   naoContatar: z.boolean(),
-  /** A última mensagem desta frente nesta tarefa que alguém CONFIRMOU ter enviado (PP-6). */
+  /**
+   * A última mensagem a esta frente, sobre a MESMA semana, que alguém
+   * CONFIRMOU ter enviado (PP-6) — em qualquer tarefa: a validação de segunda
+   * enxerga o formulário enviado na tarefa de sexta.
+   */
   ultimoEnvioEm: InstanteDaCarteira.nullable(),
 })
 export type FormularioDaFrente = z.infer<typeof FormularioDaFrente>

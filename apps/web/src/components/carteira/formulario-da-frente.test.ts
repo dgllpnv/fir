@@ -22,6 +22,12 @@ describe('situacaoEmTexto', () => {
     expect(situacaoEmTexto({ ...base, situacao: 'sem_planilha', lidaEm: null })).toBe(
       'Sem planilha cadastrada: não dá para saber se respondeu',
     )
+    expect(situacaoEmTexto({ ...base, situacao: 'sem_aba' })).toBe(
+      'A planilha não tem a aba desta frente: não dá para saber se respondeu',
+    )
+    expect(situacaoEmTexto({ ...base, situacao: 'sem_parceiro' })).toBe(
+      'Sem parceiro com formulário cadastrado: não se aplica',
+    )
   })
 })
 
@@ -37,10 +43,12 @@ describe('acaoDoFormulario', () => {
 
   it('sem planilha ainda dá para enviar e cobrar', () => {
     expect(acaoDoFormulario({ ...base, situacao: 'sem_planilha' }, false, null)).toMatchObject({ tipo: 'enviar' })
+    expect(acaoDoFormulario({ ...base, situacao: 'sem_aba' }, false, null)).toMatchObject({ tipo: 'enviar' })
   })
 
-  it('respondido ou marcado à mão: nada a fazer', () => {
+  it('respondido, sem parceiro ou marcado à mão: nada a fazer', () => {
     expect(acaoDoFormulario({ ...base, situacao: 'respondido' }, false, null)).toEqual({ tipo: 'nada' })
+    expect(acaoDoFormulario({ ...base, situacao: 'sem_parceiro' }, false, null)).toEqual({ tipo: 'nada' })
     expect(acaoDoFormulario(base, true, null)).toEqual({ tipo: 'nada' })
   })
 

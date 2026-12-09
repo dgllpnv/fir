@@ -49,7 +49,7 @@ import type pg from 'pg'
 import { BancoService } from '../../banco/banco.service'
 import { RELOGIO, type Relogio } from '../../comum/relogio'
 import { FUSO_DA_CARTEIRA } from '../fuso-da-carteira'
-import { formulariosDasTarefas } from '../planilhas/formularios-da-tarefa'
+import { formulariosDasTarefas, marcarFrentesSemParceiro } from '../planilhas/formularios-da-tarefa'
 import { type LinhaDeClinica, umPorClinica } from '../um-por-clinica'
 import {
   FK_VIOLADA,
@@ -280,7 +280,11 @@ export class RotinaInternaService {
           WHERE r.ativa AND r.excluida_em IS NULL AND ($1::uuid[] IS NULL OR r.grupo_id = ANY($1))`,
         [soDosGrupos],
       )
-      return gerarParaRotinas(c, r.rows, hoje)
+      const geradas = await gerarParaRotinas(c, r.rows, hoje)
+      // Depois da geração: a tarefa que acabou de nascer já sai com as frentes
+      // sem parceiro marcadas, e as pendentes antigas também.
+      await marcarFrentesSemParceiro(c, soDosGrupos)
+      return geradas
     })
   }
 

@@ -11,6 +11,7 @@ import { BancoService } from '../../banco/banco.service'
 import { declararAtorSistema } from '../../banco/limpeza-de-teste'
 import { RELOGIO } from '../../comum/relogio'
 import { registrarCookie } from '../../main'
+import { marcarFrentesSemParceiro } from './formularios-da-tarefa'
 import { LeituraDePlanilhas } from './ler-planilhas'
 import { LeitorDePlanilhaEmMemoria } from './leitor-de-planilha-em-memoria'
 import { PEDIDO_DE_LEITURA_DA_PLANILHA } from './planilhas-carteira.service'
@@ -46,9 +47,15 @@ const ids = {
   geral: '',
   rotinaEnvio: '',
   rotinaValidacao: '',
+  rotinaFluxo: '',
   tarefa: '',
   validacao: '',
+  fluxo: '',
   tarefaSemPlanilha: '',
+  parcial: '',
+  parcialEnvio: '',
+  parcialValidacao: '',
+  parcialFluxo: '',
 }
 const ID_DA_PLANILHA = novoIdDaPlanilha()
 let cookie = ''
@@ -153,9 +160,32 @@ beforeAll(async () => {
      VALUES ('Validar os dados', $1, 'semanal', 'por_cliente', '2026-11-02', 1, true) RETURNING id`,
     [ids.grupo],
   )
+  // "Envio aos parceiros" com mensagem própria (como o relatório de fluxo de
+  // caixa em produção): não é a rotina dos formulários.
+  ids.rotinaFluxo = await um(
+    `INSERT INTO rotinas_internas (titulo, grupo_id, frequencia, escopo_aplicacao, inicio, dia_semana, envio, mensagem)
+     VALUES ('Enviar o relatório de fluxo de caixa', $1, 'semanal', 'por_cliente', '2026-11-02', 1, true, 'fluxo') RETURNING id`,
+    [ids.grupo],
+  )
   ids.tarefa = await criarTarefa(ids.rotinaEnvio, ids.cliente, '2026-12-04')
   ids.validacao = await criarTarefa(ids.rotinaValidacao, ids.cliente, '2026-12-07')
+  ids.fluxo = await criarTarefa(ids.rotinaFluxo, ids.cliente, '2026-12-07')
   ids.tarefaSemPlanilha = await criarTarefa(ids.rotinaEnvio, ids.semPlanilha, '2026-12-04')
+  // Cliente com parceiro só no Financeiro (com formulário) e um nome sem
+  // formulário no Marketing: o caso de 4 dos 6 clientes em produção (08/12).
+  ids.parcial = await um(
+    `INSERT INTO clientes_carteira (grupo_id, nome, produto) VALUES ($1, 'Cliente Parcial', 'Consultoria') RETURNING id`,
+    [ids.grupo],
+  )
+  await migrate.query(
+    `INSERT INTO parceiros_do_cliente (grupo_id, cliente_carteira_id, frente, nome, whatsapp, link_formulario)
+     VALUES ($1, $2, 'financeiro', 'Parceiro Financeiro', $3, 'https://docs.google.com/forms/d/e/exemplo/viewform'),
+            ($1, $2, 'marketing', 'Agência sem formulário', NULL, NULL)`,
+    [ids.grupo, ids.parcial, WHATSAPP],
+  )
+  ids.parcialEnvio = await criarTarefa(ids.rotinaEnvio, ids.parcial, '2026-12-04')
+  ids.parcialValidacao = await criarTarefa(ids.rotinaValidacao, ids.parcial, '2026-12-07')
+  ids.parcialFluxo = await criarTarefa(ids.rotinaFluxo, ids.parcial, '2026-12-07')
   await migrate.query(
     `INSERT INTO planilhas_do_cliente (cliente_carteira_id, grupo_id, spreadsheet_id, link) VALUES ($1, $2, $3, $4)`,
     [ids.cliente, ids.grupo, ID_DA_PLANILHA, `https://docs.google.com/spreadsheets/d/${ID_DA_PLANILHA}/edit`],
@@ -179,7 +209,15 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await declararAtorSistema(migrate)
-  const tarefas = [ids.tarefa, ids.validacao, ids.tarefaSemPlanilha].filter(Boolean)
+  const tarefas = [
+    ids.tarefa,
+    ids.validacao,
+    ids.fluxo,
+    ids.tarefaSemPlanilha,
+    ids.parcialEnvio,
+    ids.parcialValidacao,
+    ids.parcialFluxo,
+  ].filter(Boolean)
   await migrate.query('DELETE FROM envios_de_mensagem WHERE tarefa_interna_id = ANY($1)', [tarefas])
   await migrate.query('DELETE FROM itens_de_tarefa_interna WHERE tarefa_interna_id = ANY($1)', [tarefas])
   await migrate.query('DELETE FROM tarefas_internas WHERE grupo_id = $1', [ids.grupo])
@@ -247,6 +285,10 @@ describe('a leitura marca as frentes que responderam (só na tarefa de envio)', 
     expect(await statusDa(ids.tarefa)).toBe('pendente')
     // A validação é gente conferindo os dados: a planilha não marca.
     expect((await itens(ids.validacao)).every((i) => !i.feito)).toBe(true)
+    // O relatório de fluxo de caixa também vai aos parceiros, mas não é o
+    // formulário: a resposta do formulário não marca a caixa dele.
+    expect((await itens(ids.fluxo)).every((i) => !i.feito)).toBe(true)
+    expect(await statusDa(ids.fluxo)).toBe('pendente')
 
     // Reler três vezes não muda nada (idempotente).
     for (let i = 0; i < 3; i++) await leitura.lerCliente(ids.cliente)
@@ -266,11 +308,17 @@ describe('a leitura marca as frentes que responderam (só na tarefa de envio)', 
       ultimoEnvioEm: null,
     })
     expect(porFrente['comercial']).toMatchObject({ situacao: 'nao_respondido', respondidoEm: null })
-    expect(porFrente['trafego']).toMatchObject({ situacao: 'nao_respondido', naoContatar: true })
+    // A planilha deste cliente não tem a aba de Tráfego: "não dá para saber", nunca "não respondeu".
+    expect(porFrente['trafego']).toMatchObject({ situacao: 'sem_aba', naoContatar: true })
     expect(porFrente['marketing']).toMatchObject({ situacao: 'respondido', temWhatsapp: false })
     expect(corpo).not.toContain(WHATSAPP)
     expect(corpo).not.toContain('42000')
     expect(corpo).not.toContain('4200050')
+  })
+
+  it('a tarefa do fluxo de caixa não leva formulário (nem o botão "Enviar formulário")', async () => {
+    const { itens } = await itensNaLista(ids.fluxo)
+    expect(itens.map((i) => i.formulario)).toEqual([null, null, null, null])
   })
 
   it('cliente sem planilha: "sem planilha" em todas as frentes, e nada marcado', async () => {
@@ -313,6 +361,60 @@ describe('a leitura marca as frentes que responderam (só na tarefa de envio)', 
       [await idDoItem(ids.tarefa, 'trafego')],
     )
     expect(trilha.rows).toEqual([{ ator_tipo: 'sistema' }])
+  })
+})
+
+describe('frente sem parceiro com formulário: "não se aplica" (08/12)', () => {
+  const rodarMarcador = () =>
+    banco.nasTabelasDaCarteiraComEscopo('geral', null, (c) => marcarFrentesSemParceiro(c, [ids.grupo]))
+
+  it('o marcador marca só as frentes sem formulário, e só na rotina dos formulários', async () => {
+    expect(await rodarMarcador()).toBe(3)
+    expect(await itens(ids.parcialEnvio)).toEqual([
+      { frente: 'financeiro', feito: false, feito_por_usuario_gestao_id: null },
+      { frente: 'comercial', feito: true, feito_por_usuario_gestao_id: null },
+      { frente: 'trafego', feito: true, feito_por_usuario_gestao_id: null },
+      { frente: 'marketing', feito: true, feito_por_usuario_gestao_id: null },
+    ])
+    expect(await statusDa(ids.parcialEnvio)).toBe('pendente')
+    // Validação e fluxo de caixa não são a rotina dos formulários.
+    expect((await itens(ids.parcialValidacao)).every((i) => !i.feito)).toBe(true)
+    expect((await itens(ids.parcialFluxo)).every((i) => !i.feito)).toBe(true)
+    // Rodar de novo não marca nada (idempotente).
+    expect(await rodarMarcador()).toBe(0)
+  })
+
+  it('a lista diz "sem parceiro" nessas frentes, sem botão possível', async () => {
+    const { itens: lista } = await itensNaLista(ids.parcialEnvio)
+    const porFrente = Object.fromEntries(lista.map((i) => [i.frente, i.formulario]))
+    expect(porFrente['financeiro']).toMatchObject({ situacao: 'sem_planilha', parceiro: 'Parceiro Financeiro' })
+    expect(porFrente['comercial']).toMatchObject({ situacao: 'sem_parceiro', respondidoEm: null })
+    // Um nome sem link não é formulário.
+    expect(porFrente['marketing']).toMatchObject({ situacao: 'sem_parceiro', parceiro: 'Agência sem formulário' })
+  })
+
+  it('com a frente que tem parceiro marcada, a tarefa conclui', async () => {
+    await http()
+      .post(`/v1/carteira/tarefas-internas/${ids.parcialEnvio}/itens/${await idDoItem(ids.parcialEnvio, 'financeiro')}`)
+      .set('cookie', cookie)
+      .send({ feito: true })
+      .expect(200)
+    expect(await statusDa(ids.parcialEnvio)).toBe('concluida')
+  })
+})
+
+describe('a mensagem enviada na sexta vale para a validação de segunda', () => {
+  it('o formulário enviado na tarefa de 04/12 aparece na validação de 07/12 (mesma semana): o botão vira "Cobrar"', async () => {
+    await migrate.query(
+      `INSERT INTO envios_de_mensagem
+         (grupo_id, cliente_carteira_id, tarefa_interna_id, destinatario, frente, origem, chave,
+          enviada_em, por_usuario_gestao_id, chave_idempotencia)
+       VALUES ($1, $2, $3, 'parceiro', 'financeiro', 'modelo', 'formulario', '2026-12-04T13:00:00Z', $4, gen_random_uuid())`,
+      [ids.grupo, ids.parcial, ids.parcialEnvio, ids.geral],
+    )
+    const { itens: lista } = await itensNaLista(ids.parcialValidacao)
+    const financeiro = lista.find((i) => i.frente === 'financeiro')!.formulario!
+    expect(financeiro.ultimoEnvioEm).toEqual({ dia: '2026-12-04', hora: '10:00' })
   })
 })
 

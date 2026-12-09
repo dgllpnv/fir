@@ -17,7 +17,7 @@ import {
  * worker) e devolve um fato. Quem lê é o servidor; a tela só mostra.
  */
 
-export type SituacaoDoFormulario = 'respondido' | 'nao_respondido' | 'sem_planilha'
+export type SituacaoDoFormulario = 'respondido' | 'nao_respondido' | 'sem_planilha' | 'sem_aba'
 
 export type RespostaDoFormulario = {
   readonly situacao: SituacaoDoFormulario
@@ -44,8 +44,10 @@ export const semanaDaTarefaDoFormulario = (prazo: string): string => semanaDoEnv
  *   há como saber, e a tela diz isso em vez de "não respondeu";
  * - `respondido`: há um envio daquela semana na aba da frente (o mais
  *   recente, como em `envioDaSemana`);
- * - `nao_respondido`: a planilha foi lida e não há envio da semana — inclui
- *   a aba que não foi encontrada (a tela de Indicadores mostra o porquê).
+ * - `sem_aba`: a planilha foi lida, mas não tem a aba daquela frente (ou
+ *   ela não foi reconhecida). O formulário do parceiro pode gravar noutro
+ *   lugar: dizer "não respondeu" levaria a cobrar quem respondeu;
+ * - `nao_respondido`: a aba da frente foi lida e não há envio da semana.
  */
 export function respostaDoFormulario(
   planilha: PlanilhaInterpretada | null,
@@ -54,7 +56,7 @@ export function respostaDoFormulario(
 ): RespostaDoFormulario {
   if (planilha === null) return { situacao: 'sem_planilha', respondidoEm: null }
   const aba = planilha.abas.find((a) => a.frente === frente)
-  if (aba === undefined || aba.titulo === null) return { situacao: 'nao_respondido', respondidoEm: null }
+  if (aba === undefined || aba.titulo === null) return { situacao: 'sem_aba', respondidoEm: null }
   const envio = envioDaSemana(aba, semana)
   if (envio === null) return { situacao: 'nao_respondido', respondidoEm: null }
   return { situacao: 'respondido', respondidoEm: envio.carimbo }

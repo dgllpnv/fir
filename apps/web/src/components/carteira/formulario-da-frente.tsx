@@ -21,6 +21,8 @@ export const emTexto = (i: Instante): string => `${diaMes(i.dia)} às ${i.hora}`
 export function situacaoEmTexto(f: FormularioDaFrente): string {
   if (f.situacao === 'respondido') return f.respondidoEm === null ? 'Respondeu nesta semana' : `Respondeu em ${emTexto(f.respondidoEm)}`
   if (f.situacao === 'sem_planilha') return 'Sem planilha cadastrada: não dá para saber se respondeu'
+  if (f.situacao === 'sem_aba') return 'A planilha não tem a aba desta frente: não dá para saber se respondeu'
+  if (f.situacao === 'sem_parceiro') return 'Sem parceiro com formulário cadastrado: não se aplica'
   return 'Ainda não respondeu nesta semana'
 }
 
@@ -35,7 +37,7 @@ export type AcaoDoFormulario =
  * Respondido ou marcado à mão: nada a fazer.
  */
 export function acaoDoFormulario(f: FormularioDaFrente, feito: boolean, enviadoNoDia: string | null): AcaoDoFormulario {
-  if (f.situacao === 'respondido' || feito) return { tipo: 'nada' }
+  if (f.situacao === 'respondido' || f.situacao === 'sem_parceiro' || feito) return { tipo: 'nada' }
   if (f.naoContatar) return { tipo: 'aviso', texto: 'Parceiro pediu para não receber mensagens' }
   if (!f.temWhatsapp) return { tipo: 'aviso', texto: 'Sem WhatsApp do parceiro no cadastro' }
   const jaEnviou = enviadoNoDia !== null || f.ultimoEnvioEm !== null
