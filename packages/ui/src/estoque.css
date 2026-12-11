@@ -109,15 +109,27 @@
 .item-para-contar .info { display: grid; gap: 1px; }
 .item-para-contar .info small { font-size: 12px; color: var(--muted); }
 
-.campos-de-contagem { display: grid; gap: 6px; }
+/* O nome do local é uma linha inteira do item. Sem isto, no item que abre um
+   local ele ocupava a 1ª coluna da grade de duas, e o nome do item ia para a
+   direita e os campos para baixo (foto da diretoria, 10/12). */
+.item-para-contar > .cabeca-de-local { grid-column: 1 / -1; }
+.item-para-contar > * { min-width: 0; }
+
+.campos-de-contagem { display: grid; gap: 6px; min-width: 0; }
+/* `minmax(0, 1fr)` e `min-width: 0`: o `<input type="month">` tem largura
+   mínima própria, maior que metade de 320 px, e com `1fr` puro a coluna
+   crescia e os campos saíam do cartão. */
 .linha-de-lote {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
 }
 /* O campo de quantidade é GRANDE: a mão está ocupada, e o alvo de toque de um
    `input` de 32 px num corredor de geladeira é a origem do número errado. */
 .linha-de-lote input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
   min-height: 48px;
   font-size: 16px;
   padding: 10px 12px;
