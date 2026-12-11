@@ -33,6 +33,7 @@ import { BancoService } from '../banco/banco.service'
 import type { ClinicaId } from '../banco/clinica-id'
 import { RELOGIO, type Relogio } from '../comum/relogio'
 import { unidadeValida } from '../comum/unidade'
+import { exigirCategoriaDeConta } from './categorias-de-despesa'
 
 /** "Vence em até 3 dias" — o aviso da tela Hoje, MANUAL cap. 14. */
 export const DIAS_DE_AVISO = 3
@@ -60,13 +61,17 @@ type LinhaDeConta = {
   forma_pagamento: string
   forma_prevista: string
   pago_por_nome: string | null
+  /** O tipo declarado, quando a categoria é uma das incluídas pela clínica. */
+  tipo_da_clinica: 'fixa' | 'variavel' | null
 }
 
 const SELECT_BASE = `
   SELECT c.id, c.descricao, c.categoria, c.valor::text AS valor, c.vencimento::text AS vencimento,
          c.fornecedor, c.responsavel_id, p.nome AS responsavel, c.serie_id,
          c.pago_em::text AS pago_em, c.valor_pago::text AS valor_pago, c.forma_pagamento,
-         c.forma_prevista, pp.nome AS pago_por_nome
+         c.forma_prevista, pp.nome AS pago_por_nome,
+         (SELECT cd.tipo FROM categorias_de_despesa cd
+           WHERE cd.clinica_id = c.clinica_id AND cd.nome = c.categoria) AS tipo_da_clinica
     FROM contas_a_pagar c JOIN pessoas p ON p.id = c.responsavel_id
     -- LEFT: conta aberta não tem quem pagou. A RLS de pessoas vale aqui
     -- também; pago_por é sempre pessoa da mesma clínica.
@@ -88,9 +93,10 @@ const paraSaida = (l: LinhaDeConta, hoje: string): ContaNaLista => ({
   id: l.id,
   descricao: l.descricao,
   categoria: l.categoria,
-  // Categoria fora da lista cai em variável, como `Outras despesas` — nunca
-  // some, que é como uma linha sai da tela sem sair do total.
-  tipo: infoDaCategoria(l.categoria)?.tipo ?? 'variavel',
+  // A das dez, a declarada pela clínica (11/12/2026), ou variável para um
+  // nome desconhecido, como `Outras despesas` — nunca some, que é como uma
+  // linha sai da tela sem sair do total.
+  tipo: infoDaCategoria(l.categoria)?.tipo ?? l.tipo_da_clinica ?? 'variavel',
   valor: l.valor,
   vencimento: l.vencimento,
   vencida: l.pago_em === null && l.vencimento < hoje,
@@ -271,6 +277,7 @@ export class ContasService {
         if (ja.rows[0] !== undefined) return this.lerUma(c, ctx, ja.rows[0].id, hoje)
       }
       await this.exigirResponsavelAtivo(c, dados.responsavelId)
+      await exigirCategoriaDeConta(c, ctx.clinicaId, dados.categoria)
       const unidade = await unidadeValida(c, dados.unidadeId ?? null)
       // A ÂNCORA É O DIA DO PRIMEIRO VENCIMENTO, e o servidor a deriva. Pedi-la
       // ao cliente permitiria cadastrar uma conta que vence dia 10 e repete
@@ -317,6 +324,7 @@ export class ContasService {
     return this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
       await this.exigirResponsavelAtivo(c, dados.responsavelId)
       const atual = await this.linhaCrua(c, ctx, id)
+      await exigirCategoriaDeConta(c, ctx.clinicaId, dados.categoria, atual.categoria)
       const unidade = await unidadeValida(c, dados.unidadeId ?? null)
 
       // Manter a série quando ela já existe, e NUNCA reancorá-la pela edição:

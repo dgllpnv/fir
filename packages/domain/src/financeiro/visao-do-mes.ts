@@ -1,7 +1,12 @@
 import { atingimentoDaMetaDoMes, type MedidaDaMeta } from './meta-medida'
 import { Dinheiro } from '../dinheiro'
 import { somarDias } from '../relogio'
-import { CATEGORIAS_DESP, FORMA_NAO_INFORMADA, infoDaCategoria, type TipoDeDespesa } from './contas'
+import {
+  type CategoriaDaClinica,
+  categoriasEmOrdem,
+  FORMA_NAO_INFORMADA,
+  type TipoDeDespesa,
+} from './contas'
 
 /** O que foi pago no mês. `valor` já é o **valor pago**, não o da conta. */
 /**
@@ -60,6 +65,12 @@ export type EntradaDaVisao = {
    * resultado — nunca em `recebido`, em meta nem em percentual da meta.
    */
   readonly outrasEntradas?: readonly OutraEntradaDoMes[]
+  /**
+   * As categorias que a clínica incluiu (ativas E desativadas: conta antiga
+   * de categoria desativada continua contando na linha dela). Sem elas, o
+   * nome cai em `Outras despesas`, como qualquer nome desconhecido.
+   */
+  readonly categoriasDaClinica?: readonly CategoriaDaClinica[]
   readonly aPagar: readonly ContaEmAberto[]
   /** Saldo a receber dos pacientes — soma dos `total` de `saldoEmAberto`. */
   readonly aReceber: Dinheiro
@@ -221,13 +232,14 @@ const soma = (xs: readonly { readonly valor: Dinheiro }[]): Dinheiro =>
  * está lá some da tela sem sair do total. `Outras despesas` é o mesmo destino
  * que a importação do protótipo já dá (linha 1341).
  */
-const ULTIMA = CATEGORIAS_DESP[CATEGORIAS_DESP.length - 1]!
-const categoriaContada = (nome: string): string => (infoDaCategoria(nome) ? nome : ULTIMA.nome)
-
-function totalPorCategoria(pagas: readonly DespesaPaga[]): Map<string, Dinheiro> {
+function totalPorCategoria(
+  pagas: readonly DespesaPaga[],
+  conhecidas: ReadonlySet<string>,
+  rede: string,
+): Map<string, Dinheiro> {
   const m = new Map<string, Dinheiro>()
   for (const p of pagas) {
-    const k = categoriaContada(p.categoria)
+    const k = conhecidas.has(p.categoria) ? p.categoria : rede
     m.set(k, (m.get(k) ?? Dinheiro.zero()).mais(p.valor))
   }
   return m
@@ -303,13 +315,17 @@ export function visaoDoMes(entrada: EntradaDaVisao): VisaoDoMes {
           : a.forma.localeCompare(b.forma, 'pt-BR'),
     )
 
-  const doMes = totalPorCategoria(entrada.pagas)
-  const doAnterior = totalPorCategoria(entrada.pagasMesAnterior)
+  // As dez fixas e as da clínica; `Outras despesas` (a última) é a rede.
+  const categorias = categoriasEmOrdem(entrada.categoriasDaClinica ?? [])
+  const conhecidas = new Set(categorias.map((c) => c.nome))
+  const rede = categorias[categorias.length - 1]!.nome
+  const doMes = totalPorCategoria(entrada.pagas, conhecidas, rede)
+  const doAnterior = totalPorCategoria(entrada.pagasMesAnterior, conhecidas, rede)
 
   // Na ordem da tabela — fixas antes das variáveis —, e só as que tiveram
   // movimento num dos dois meses: a tela compara, e uma linha de dois zeros
   // não compara nada.
-  const porCategoria: LinhaDeCategoria[] = CATEGORIAS_DESP.map((cat) => ({
+  const porCategoria: LinhaDeCategoria[] = categorias.map((cat) => ({
     categoria: cat.nome,
     tipo: cat.tipo,
     valor: doMes.get(cat.nome) ?? Dinheiro.zero(),

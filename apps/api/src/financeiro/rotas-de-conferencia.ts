@@ -682,6 +682,10 @@ export const ROTAS_FORA_DA_CONFERENCIA: readonly RotaForaDaConferencia[] = [
       'Prévia da exclusão de UMA tarefa: o que o estorno vai desfazer (soma do pagamento daquela tarefa). Um registro, nunca um agregado de dia, e o valor sai null sem `valores`.',
   },
   {
+    caminho: '/v1/categorias-de-despesa',
+    razao: 'O cadastro de categorias de despesa (as dez e as da clínica: nome, tipo e estado). Nenhum valor, nenhum recorte por dia.',
+  },
+  {
     caminho: '/v1/categorias-de-entrada',
     razao: 'O cadastro de categorias de entrada (nome e estado). Nenhum valor, nenhum recorte por dia.',
   },

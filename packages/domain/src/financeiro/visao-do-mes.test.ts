@@ -571,6 +571,33 @@ describe('pago por forma de pagamento', () => {
   })
 })
 
+describe('visaoDoMes — categorias da clínica (11/12/2026)', () => {
+  it('a categoria incluída ganha linha própria, com o tipo declarado, e fixas + variáveis = pagas', () => {
+    const v = visaoDoMes(
+      entrada({
+        pagas: [
+          { categoria: 'Arrendamento', valor: Dinheiro.deCentavos(40_000n) },
+          { categoria: 'Marketing', valor: Dinheiro.deCentavos(10_000n) },
+          { categoria: 'Sem cadastro', valor: Dinheiro.deCentavos(5_000n) },
+        ],
+        categoriasDaClinica: [{ nome: 'Arrendamento', tipo: 'fixa' }],
+      }),
+    )
+    const linhas = v.porCategoria.map((l) => [l.categoria, l.tipo, l.valor.centavos])
+    expect(linhas).toEqual([
+      ['Arrendamento', 'fixa', 40_000n],
+      ['Marketing', 'variavel', 10_000n],
+      ['Outras despesas', 'variavel', 5_000n], // o nome desconhecido continua caindo na rede
+    ])
+    expect(v.fixas.centavos + v.variaveis.centavos).toBe(v.despesasPagas.centavos)
+  })
+
+  it('sem a lista da clínica, a mesma conta cai em Outras despesas (como antes)', () => {
+    const v = visaoDoMes(entrada({ pagas: [{ categoria: 'Arrendamento', valor: Dinheiro.deCentavos(40_000n) }] }))
+    expect(v.porCategoria.map((l) => l.categoria)).toEqual(['Outras despesas'])
+  })
+})
+
 describe('visaoDoMes — PARTES e OUTRAS ENTRADAS (fatia 4)', () => {
   it('Σ porForma (partes) = recebido: o recebimento de 500 em Pix 300 + Dinheiro 200', () => {
     // `recebido` é um item por RECEBIMENTO (r.valor); `conferidos` são as PARTES.

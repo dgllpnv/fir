@@ -1,5 +1,9 @@
 import {
+  type CategoriaDeDespesaNaLista,
   ConsultaDeContas,
+  CriarCategoriaDeDespesa,
+  EditarCategoriaDeDespesa,
+  type ListaDeCategoriasDeDespesa,
   type ContaNaLista,
   DesfazerPagamentoDeConta,
   type ListaDeContas,
@@ -27,6 +31,7 @@ import {
 import { Exige } from '../autorizacao/autorizacao.guard'
 import type { ContextoDaRequisicao, RequisicaoComContexto } from '../comum/contexto'
 import { primeiroErro } from '../tarefas/tarefas.controller'
+import { CategoriasDeDespesaService } from './categorias-de-despesa'
 import { ContasService } from './contas.service'
 
 /**
@@ -145,5 +150,52 @@ function ctxDe(req: RequisicaoComContexto): {
     ator: c.ator,
     fuso: c.clinicaFuso,
     gerir: c.pode('contas.gerir'),
+  }
+}
+
+/**
+ * As categorias de despesa (pedido da diretoria, 11/12/2026; ADR 2026-12-11).
+ * Ler é `contas` (quem cadastra ou filtra precisa da lista); incluir e
+ * (des)ativar é `contas.gerir` — a administradora e o Financeiro, nunca a
+ * recepção —, como as categorias de entrada.
+ */
+@Controller('v1/categorias-de-despesa')
+@Exige('contas')
+export class CategoriasDeDespesaController {
+  // `@Inject` explícito: o esbuild não emite `design:paramtypes`.
+  constructor(
+    @Inject(CategoriasDeDespesaService) private readonly categorias: CategoriasDeDespesaService,
+  ) {}
+
+  @Get()
+  async listar(@Req() req: RequisicaoComContexto): Promise<ListaDeCategoriasDeDespesa> {
+    const c = req.contexto as ContextoDaRequisicao
+    return { itens: await this.categorias.listar({ clinicaId: c.clinicaId, ator: c.ator }) }
+  }
+
+  @Post()
+  @Exige('contas.gerir')
+  @HttpCode(HttpStatus.CREATED)
+  async criar(
+    @Req() req: RequisicaoComContexto,
+    @Body() corpo: unknown,
+  ): Promise<CategoriaDeDespesaNaLista> {
+    const dados = CriarCategoriaDeDespesa.safeParse(corpo)
+    if (!dados.success) throw new BadRequestException(primeiroErro(dados.error))
+    const c = req.contexto as ContextoDaRequisicao
+    return this.categorias.criar({ clinicaId: c.clinicaId, ator: c.ator }, dados.data)
+  }
+
+  @Patch(':id')
+  @Exige('contas.gerir')
+  async editar(
+    @Req() req: RequisicaoComContexto,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() corpo: unknown,
+  ): Promise<CategoriaDeDespesaNaLista> {
+    const dados = EditarCategoriaDeDespesa.safeParse(corpo)
+    if (!dados.success) throw new BadRequestException(primeiroErro(dados.error))
+    const c = req.contexto as ContextoDaRequisicao
+    return this.categorias.editar({ clinicaId: c.clinicaId, ator: c.ator }, id, dados.data)
   }
 }

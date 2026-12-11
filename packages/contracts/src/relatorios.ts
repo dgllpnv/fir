@@ -399,9 +399,18 @@ export const FiltrosContas = z
     ate: DiaCivil,
     situacao: z.enum(['todas', 'abertas', 'pagas']).default('todas'),
     categoria: z.enum(NOMES_DE_CATEGORIA).optional(),
+    // A categoria que a clínica incluiu (ADR 2026-12-11) vai pelo id, nunca
+    // pelo nome: filtro é gravado em favorito, e texto livre ali poderia
+    // carregar nome de paciente (LGPD L-IN-7). O servidor acha o nome na clínica.
+    categoriaId: Uuid.optional(),
   })
   .strict()
-  .superRefine(comPeriodo)
+  .superRefine((f, ctx) => {
+    comPeriodo(f, ctx)
+    if (f.categoria !== undefined && f.categoriaId !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['categoriaId'], message: 'Escolha uma categoria só.' })
+    }
+  })
 
 /**
  * Relatório 12. As entradas com dia em `[de, ate]`. O fornecedor é o EMISSOR

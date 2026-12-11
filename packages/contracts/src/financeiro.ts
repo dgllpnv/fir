@@ -1,4 +1,4 @@
-import { CATEGORIAS_DESP, diasEntre, FORMAS_DE_CONFERENCIA, FORMAS_DE_SAIDA, MEDIDAS_DA_META } from '@fir/domain'
+import { diasEntre, FORMAS_DE_CONFERENCIA, FORMAS_DE_SAIDA, MEDIDAS_DA_META } from '@fir/domain'
 import { z } from 'zod'
 import { centavosNaSaida, DiaCivil, dinheiroEmTexto, Mes, UnidadeDoMedxNoSelo, Uuid } from './comum'
 import {
@@ -21,7 +21,6 @@ import {
  */
 export const FORMAS_DE_ENTRADA = FORMAS
 
-const NOMES_DE_CATEGORIA = CATEGORIAS_DESP.map((c) => c.nome) as [string, ...string[]]
 
 /** Centavos positivos. `null` e zero não são recebimento. */
 const valorRecebido = dinheiroEmTexto.refine((v): v is bigint => v !== null && v > 0n, {
@@ -229,13 +228,56 @@ export type ListaDeRecebimentos = z.infer<typeof ListaDeRecebimentos>
 // CONTAS A PAGAR
 // ---------------------------------------------------------------------------
 
+export const LIMITES_DE_CATEGORIA_DE_DESPESA = { min: 2, max: 40 } as const
+
+/** O nome da categoria de despesa: até 40, o limite de `contas_a_pagar.categoria`. */
+export const NomeDeCategoriaDeDespesa = z
+  .string()
+  .trim()
+  .min(LIMITES_DE_CATEGORIA_DE_DESPESA.min, 'o nome da categoria precisa de ao menos 2 caracteres')
+  .max(LIMITES_DE_CATEGORIA_DE_DESPESA.max, 'o nome da categoria tem no máximo 40 caracteres')
+
+/**
+ * Incluir uma categoria de despesa na clínica (pedido de 11/12/2026). O tipo é
+ * obrigatório: é ele que põe a categoria nas despesas fixas ou variáveis da
+ * Visão do mês. Nome e tipo não mudam depois (ADR 2026-12-11).
+ */
+export const CriarCategoriaDeDespesa = z
+  .object({ nome: NomeDeCategoriaDeDespesa, tipo: z.enum(['fixa', 'variavel']) })
+  .strict()
+export type CriarCategoriaDeDespesa = z.infer<typeof CriarCategoriaDeDespesa>
+
+/** Só o estado muda. Desativar é estado, nunca exclusão (regra 20). */
+export const EditarCategoriaDeDespesa = z.object({ ativa: z.boolean() }).strict()
+export type EditarCategoriaDeDespesa = z.infer<typeof EditarCategoriaDeDespesa>
+
+/**
+ * Uma categoria na lista: as dez fixas (`id: null`, sempre ativas) e as da
+ * clínica, na ordem de `categoriasEmOrdem`. A desativada continua na lista —
+ * conta antiga ainda a mostra —, mas a tela não a oferece numa conta nova.
+ */
+export const CategoriaDeDespesaNaLista = z.object({
+  id: Uuid.nullable(),
+  nome: z.string(),
+  tipo: z.enum(['fixa', 'variavel']),
+  desc: z.string(),
+  daClinica: z.boolean(),
+  ativa: z.boolean(),
+})
+export type CategoriaDeDespesaNaLista = z.infer<typeof CategoriaDeDespesaNaLista>
+
+export const ListaDeCategoriasDeDespesa = z
+  .object({ itens: z.array(CategoriaDeDespesaNaLista) })
+  .strict()
+export type ListaDeCategoriasDeDespesa = z.infer<typeof ListaDeCategoriasDeDespesa>
+
 export const SalvarConta = z
   .object({
     descricao: z.string().trim().min(1).max(80),
-    // A lista é a de `packages/domain`. A coluna do banco é `text` de
-    // propósito (acrescentar categoria não pode exigir migration), e é a
-    // borda que cobra — igual ao `NomeDeTipo` do épico 2.
-    categoria: z.enum(NOMES_DE_CATEGORIA),
+    // Uma das dez de `packages/domain` OU uma categoria ATIVA da clínica
+    // (11/12/2026). A forma é cobrada aqui; a existência, no servidor, que é
+    // quem conhece as categorias da clínica.
+    categoria: NomeDeCategoriaDeDespesa,
     valor: valorRecebido,
     vencimento: DiaCivil,
     fornecedor: z.string().trim().max(80).default(''),

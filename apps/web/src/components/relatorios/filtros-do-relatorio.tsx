@@ -4,6 +4,7 @@ import type {
   Campanhas,
   ChaveDeRelatorio,
   ListaDaEquipe,
+  ListaDeCategoriasDeDespesa,
   ListaDeFornecedores,
   ListaDeItens,
   ListaDeLocais,
@@ -25,7 +26,7 @@ import {
   SITUACOES_DO_ORCAMENTO_NO_RELATORIO,
   TIPOS_DE_ATENDIMENTO_DO_FILTRO,
 } from '@fir/contracts'
-import { CATEGORIAS_DESP, somarMeses, TIPOS } from '@fir/domain'
+import { categoriasEmOrdem, somarMeses, TIPOS } from '@fir/domain'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { useDados } from '@/lib/dados'
 import { type Campos, SITUACOES_DO_PROGRAMA_NA_TELA, temMaisOpcoesEmUso } from './campos-do-filtro'
@@ -184,13 +185,7 @@ export function FiltrosDoRelatorio({
                 ['pagas', 'Pagas'],
               ]}
             />
-            <Escolha
-              rotulo="Categoria"
-              valor={campos.categoria}
-              mudar={(v) => mudar({ categoria: v })}
-              opcoes={CATEGORIAS_DESP.map((c) => [c.nome, c.nome])}
-              vazio="Todas"
-            />
+            <CategoriaDaConta {...p} />
           </>
         ) : null}
         {chave === 'pacientes-por-origem-e-campanha' ? (
@@ -632,6 +627,25 @@ function MotivoDePerda({ campos, mudar }: Props) {
       mudar={(v) => mudar({ motivoDePerdaId: v })}
       opcoes={(motivos.dados?.itens ?? []).map((m) => [m.id, m.nome])}
       vazio="Qualquer um"
+    />
+  )
+}
+
+/**
+ * As dez categorias e as que a clínica incluiu (11/12/2026), inclusive as
+ * desativadas: o relatório lê contas antigas. A da clínica vai pelo id, nunca
+ * por texto livre. Enquanto a lista não chega, as dez.
+ */
+function CategoriaDaConta({ campos, mudar }: Props) {
+  const lista = useDados<ListaDeCategoriasDeDespesa>('v1/categorias-de-despesa')
+  const itens = lista.dados?.itens ?? categoriasEmOrdem([]).map((c) => ({ ...c, id: null }))
+  return (
+    <Escolha
+      rotulo="Categoria"
+      valor={campos.categoria}
+      mudar={(v) => mudar({ categoria: v })}
+      opcoes={itens.map((c): [string, string] => [c.id ?? c.nome, c.nome])}
+      vazio="Todas"
     />
   )
 }

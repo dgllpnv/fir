@@ -28,6 +28,7 @@ import { BancoService } from '../banco/banco.service'
 import type { ClinicaId } from '../banco/clinica-id'
 import { RELOGIO, type Relogio } from '../comum/relogio'
 import { definirMetaDoMes, kpiDeFaturamento, metaDoMes } from '../metas/metas.repositorio'
+import { categoriasDaClinica } from './categorias-de-despesa'
 import { PARTES_VIVAS } from './dinheiro-que-entrou'
 import { caixasDoPeriodo, type FaturamentoConferido, medirFaturamentoConferido } from './faturamento-conferido'
 import { outrasEntradasDaJanela } from './outras-entradas.repositorio'
@@ -120,6 +121,7 @@ export class VisaoDoMesService {
         this.pagasNoMes(c, ctx, mes),
         this.pagasNoMes(c, ctx, anterior),
       ])
+      const categoriasDaClinicaDoMes = await categoriasDaClinica(c, ctx.clinicaId)
 
       // A REGRA 6 DENTRO DA VISÃO DO MÊS. `porForma` só alcança os dias que
       // já tiveram caixa fechado; o total do mês continua inteiro.
@@ -139,6 +141,7 @@ export class VisaoDoMesService {
         // As PARTES dos dias conferidos: é delas que vem a forma (regra 6 e 4.1).
         conferidos: partes.filter((x) => conferidos.has(x.dia)),
         outrasEntradas: outras,
+        categoriasDaClinica: categoriasDaClinicaDoMes,
         conferidoAte: ultimoDia(conferidos),
         diasSemCaixa: semCaixa.length,
         recebidoMesAnterior: somaDe(recebidoAnterior),

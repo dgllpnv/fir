@@ -954,6 +954,8 @@ export const ENTIDADES_COM_CLINICA: readonly string[] = [
   // As partes do pagamento (0086) e as outras entradas (0087).
   'recebimento_partes',
   'categorias_de_entrada',
+  // As categorias de despesa da clínica (0128).
+  'categorias_de_despesa',
   'outras_entradas',
   'sessoes',
   'tarefas',

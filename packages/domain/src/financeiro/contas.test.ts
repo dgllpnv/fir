@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { fimDoMes } from '../relogio'
 import {
   CATEGORIAS_DESP,
+  categoriasEmOrdem,
   ehCategoriaDeDespesa,
   FORMAS_DE_SAIDA,
   infoDaCategoria,
   proximoVencimento,
+  tipoDaCategoria,
 } from './contas'
 
 describe('proximoVencimento — a âncora do dia 31', () => {
@@ -125,5 +127,43 @@ describe('proximoVencimento — propriedades', () => {
         },
       ),
     )
+  })
+})
+
+describe('categorias da clínica (pedido de 11/12/2026)', () => {
+  const daClinica = [
+    { nome: 'Tecnologia médica', tipo: 'variavel' as const },
+    { nome: 'Arrendamento', tipo: 'fixa' as const },
+    { nome: 'Pessoal', tipo: 'variavel' as const }, // repete uma das dez: ignorada
+  ]
+
+  it('as fixas antes das variáveis, as da clínica depois das da tabela, e Outras despesas fechando', () => {
+    const nomes = categoriasEmOrdem(daClinica).map((c) => c.nome)
+    expect(nomes).toEqual([
+      'Pessoal',
+      'Ocupação',
+      'Sistemas e assinaturas',
+      'Serviços contratados',
+      'Arrendamento',
+      'Insumos e medicamentos',
+      'Marketing',
+      'Impostos e taxas',
+      'Taxas de cartão e bancárias',
+      'Manutenção e equipamentos',
+      'Tecnologia médica',
+      'Outras despesas',
+    ])
+  })
+
+  it('sem categorias da clínica, a lista é exatamente a da tabela', () => {
+    expect(categoriasEmOrdem([]).map((c) => c.nome)).toEqual(CATEGORIAS_DESP.map((c) => c.nome))
+    expect(categoriasEmOrdem([]).every((c) => !c.daClinica)).toBe(true)
+  })
+
+  it('o tipo: o da tabela vence, depois o declarado, e variável para o desconhecido', () => {
+    expect(tipoDaCategoria('Pessoal', daClinica)).toBe('fixa')
+    expect(tipoDaCategoria('Arrendamento', daClinica)).toBe('fixa')
+    expect(tipoDaCategoria('Tecnologia médica', daClinica)).toBe('variavel')
+    expect(tipoDaCategoria('Cerveja', daClinica)).toBe('variavel')
   })
 })

@@ -99,3 +99,18 @@ describe('os campos dos filtros da 1.8 (S2) e o contrato', () => {
     expect(temMaisOpcoesEmUso('tarefas-da-equipe', { ...camposIniciais(HOJE), tipo: 'Follow-up' })).toBe(true)
   })
 })
+
+describe('categoria do relatório 10 (ADR 2026-12-11)', () => {
+  const base = { ...camposIniciais(HOJE), comPeriodo: true }
+  it('uma das dez vai pelo nome; a da clínica, pelo id; e volta para o mesmo campo', () => {
+    const peloNome = paraFiltros('contas', { ...base, categoria: 'Marketing' })
+    const peloId = paraFiltros('contas', { ...base, categoria: ID })
+    if (!('filtros' in peloNome) || !('filtros' in peloId)) throw new Error('filtro recusado')
+    expect(peloNome.filtros).toMatchObject({ categoria: 'Marketing' })
+    expect(peloNome.filtros).not.toHaveProperty('categoriaId')
+    expect(peloId.filtros).toMatchObject({ categoriaId: ID })
+    expect(peloId.filtros).not.toHaveProperty('categoria')
+    expect(FILTROS_DOS_RELATORIOS.contas.safeParse(peloId.filtros).success).toBe(true)
+    expect(deFiltros('contas', peloId.filtros, camposIniciais(HOJE)).categoria).toBe(ID)
+  })
+})

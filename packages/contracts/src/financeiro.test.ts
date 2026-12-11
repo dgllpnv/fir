@@ -102,9 +102,11 @@ describe('RegistrarRecebimento — a união discriminada das cinco referências'
 })
 
 describe('contas a pagar', () => {
-  it('a conta a pagar só aceita as categorias do domínio', () => {
-    expect(SalvarConta.safeParse({ ...CONTA, categoria: 'Cerveja' }).success).toBe(false)
+  it('a categoria da conta tem 2 a 40 caracteres; a existência é o servidor que cobra (11/12/2026)', () => {
+    expect(SalvarConta.safeParse({ ...CONTA, categoria: 'X' }).success).toBe(false)
+    expect(SalvarConta.safeParse({ ...CONTA, categoria: 'a'.repeat(41) }).success).toBe(false)
     expect(SalvarConta.safeParse({ ...CONTA, categoria: 'Ocupação' }).success).toBe(true)
+    expect(SalvarConta.safeParse({ ...CONTA, categoria: '  Arrendamento ' }).data?.categoria).toBe('Arrendamento')
   })
 
   it('a âncora NÃO vem do cliente — só `mensal`', () => {

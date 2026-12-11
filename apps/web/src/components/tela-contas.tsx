@@ -1,7 +1,7 @@
 'use client'
 
 import type { ContaNaLista, ListaDaEquipe, ListaDeContas, ResultadoDoPagamento } from '@fir/contracts'
-import { CATEGORIAS_DESP, FORMA_NAO_INFORMADA, FORMAS_DE_SAIDA } from '@fir/domain'
+import { FORMA_NAO_INFORMADA, FORMAS_DE_SAIDA } from '@fir/domain'
 import { formatarDinheiro } from '@fir/ui'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -18,6 +18,7 @@ import {
   opcoesDeForma,
 } from '@/lib/filtro-de-contas'
 import { diaEmTexto, somarDiasNaTela } from '@/lib/formato'
+import { CampoDeCategoria } from './campo-de-categoria'
 import { aplicarPagamento, gruposDeContas } from './contas-na-tela'
 import { Carregando, Erro, Toast, Vazio } from './estados'
 import { Modal } from './modal'
@@ -38,10 +39,6 @@ import { Modal } from './modal'
  * moram na URL e chegam como prop do `page.tsx` do servidor. Trocar o filtro é
  * navegar. Com `situacao=pagas` sobra um grupo só, com o total que a API somou.
  */
-
-/** As categorias em `<optgroup>`, com a descrição embaixo do campo. */
-const FIXAS = CATEGORIAS_DESP.filter((c) => c.tipo === 'fixa')
-const VARIAVEIS = CATEGORIAS_DESP.filter((c) => c.tipo === 'variavel')
 
 /** `2026-10` → `outubro de 2026`, para o meio de um título. */
 const mesPorExtenso = (mes: string): string => `${nomeDoMes(mes)} de ${mes.slice(0, 4)}`
@@ -681,9 +678,6 @@ function FormularioDeConta({
   const equipe = useDados<ListaDaEquipe>('v1/equipe')
   const equipeAtiva = (equipe.dados?.equipe ?? []).filter((p) => p.ativo)
 
-  const descricaoDaCategoria =
-    CATEGORIAS_DESP.find((c) => c.nome === r.categoria)?.desc ?? ''
-
   async function salvar(e: React.FormEvent): Promise<void> {
     e.preventDefault()
     setErro(null)
@@ -751,7 +745,9 @@ function FormularioDeConta({
     <form className="cartao" onSubmit={salvar} style={{ marginBottom: 20 }}>
       <h3 style={{ fontSize: 18 }}>{r.id === null ? 'Nova conta' : 'Editar conta'}</h3>
 
-      <div className="par">
+      {/* `start`: o painel "+ Incluir categoria" cresce a coluna da direita,
+          e a Descrição não pode esticar junto. */}
+      <div className="par" style={{ alignItems: 'start' }}>
         <label className="campo">
           Descrição
           <input
@@ -761,25 +757,11 @@ function FormularioDeConta({
             onChange={(e) => setR({ ...r, descricao: e.target.value })}
           />
         </label>
-        <label className="campo">
-          Categoria
-          <select
-            value={r.categoria}
-            onChange={(e) => setR({ ...r, categoria: e.target.value })}
-          >
-            <optgroup label="Despesas fixas">
-              {FIXAS.map((c) => (
-                <option key={c.nome}>{c.nome}</option>
-              ))}
-            </optgroup>
-            <optgroup label="Despesas variáveis">
-              {VARIAVEIS.map((c) => (
-                <option key={c.nome}>{c.nome}</option>
-              ))}
-            </optgroup>
-          </select>
-          <small>{descricaoDaCategoria}</small>
-        </label>
+        <CampoDeCategoria
+          valor={r.categoria}
+          original={rascunho.id === null ? null : rascunho.categoria}
+          aoTrocar={(categoria) => setR({ ...r, categoria })}
+        />
       </div>
 
       <div className="par">

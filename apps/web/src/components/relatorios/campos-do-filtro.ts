@@ -229,7 +229,8 @@ export function paraFiltros(chave: ChaveDeRelatorio, c: Campos): FiltrosMontados
     }
     case 'contas': {
       const f: Record<string, unknown> = { ...periodo, situacao: c.situacaoDaConta }
-      se(f, 'categoria', c.categoria)
+      // A da clínica vai pelo id (o campo guarda o id dela); uma das dez, pelo nome.
+      se(f, ehId(c.categoria) ? 'categoriaId' : 'categoria', c.categoria)
       return { filtros: f }
     }
     case 'saidas-de-estoque': {
@@ -360,7 +361,7 @@ export function deFiltros(chave: ChaveDeRelatorio, f: Readonly<Record<string, un
       return { ...base, corte: texto(f['ate']), valorMinimo: reais(f['valorMinimo']), valorMaximo: reais(f['valorMaximo']) }
     case 'contas': {
       const s = f['situacao']
-      return { ...comPeriodo, situacaoDaConta: s === 'abertas' || s === 'pagas' ? s : 'todas', categoria: texto(f['categoria']) }
+      return { ...comPeriodo, situacaoDaConta: s === 'abertas' || s === 'pagas' ? s : 'todas', categoria: texto(f['categoria']) || texto(f['categoriaId']) }
     }
     case 'saidas-de-estoque':
       return {
@@ -424,4 +425,9 @@ export function temMaisOpcoesEmUso(chave: ChaveDeRelatorio, c: Campos): boolean 
     case 'faltas-e-desmarcacoes':
       return false
   }
+}
+
+/** O valor do campo Categoria é o id quando a categoria é da clínica. */
+function ehId(v: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
 }

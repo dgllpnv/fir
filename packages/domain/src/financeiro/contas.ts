@@ -70,6 +70,57 @@ export const infoDaCategoria = (nome: string): CategoriaDeDespesa | undefined =>
 export const ehCategoriaDeDespesa = (nome: string): nome is NomeDeCategoria => porNome.has(nome)
 
 /**
+ * Categoria que a PRÓPRIA CLÍNICA incluiu (pedido da diretoria, 11/12/2026;
+ * ADR 2026-12-11). As dez de `CATEGORIAS_DESP` continuam fixas e iguais em
+ * toda clínica; estas somam-se a elas, cada uma declarada fixa ou variável —
+ * é o que a Visão do mês precisa para separar o resultado.
+ */
+export type CategoriaDaClinica = { readonly nome: string; readonly tipo: TipoDeDespesa }
+
+/** Uma linha da lista que a tela e a Visão do mês percorrem. */
+export type CategoriaEmOrdem = {
+  readonly nome: string
+  readonly tipo: TipoDeDespesa
+  readonly desc: string
+  /** `true` para as incluídas pela clínica; `false` para as dez fixas. */
+  readonly daClinica: boolean
+}
+
+const porNomeEmOrdem = (a: CategoriaDaClinica, b: CategoriaDaClinica) => a.nome.localeCompare(b.nome, 'pt-BR')
+
+/**
+ * As dez fixas e as da clínica numa lista só, na ordem em que a tela agrupa:
+ * as fixas (as da tabela, depois as da clínica), as variáveis (idem) e
+ * `Outras despesas` fechando — ela continua a última, que é o que a faz ser a
+ * rede da Visão do mês. Nome repetido com uma das dez é ignorado: as dez
+ * vencem (o servidor já recusa a inclusão).
+ */
+export function categoriasEmOrdem(daClinica: readonly CategoriaDaClinica[]): CategoriaEmOrdem[] {
+  const extras = daClinica.filter((c) => !porNome.has(c.nome))
+  const fixa = (c: CategoriaDeDespesa): CategoriaEmOrdem => ({ ...c, daClinica: false })
+  const extra = (c: CategoriaDaClinica): CategoriaEmOrdem => ({ ...c, desc: '', daClinica: true })
+  const ultima = CATEGORIAS_DESP[CATEGORIAS_DESP.length - 1]!
+  return [
+    ...CATEGORIAS_DESP.filter((c) => c.tipo === 'fixa').map(fixa),
+    ...extras.filter((c) => c.tipo === 'fixa').sort(porNomeEmOrdem).map(extra),
+    ...CATEGORIAS_DESP.filter((c) => c.tipo === 'variavel' && c !== ultima).map(fixa),
+    ...extras.filter((c) => c.tipo === 'variavel').sort(porNomeEmOrdem).map(extra),
+    fixa(ultima),
+  ]
+}
+
+/**
+ * O tipo de uma categoria: o da tabela, o que a clínica declarou, ou
+ * `variavel` para um nome desconhecido — o mesmo destino de `Outras despesas`.
+ */
+export function tipoDaCategoria(
+  nome: string,
+  daClinica: readonly CategoriaDaClinica[] = [],
+): TipoDeDespesa {
+  return infoDaCategoria(nome)?.tipo ?? daClinica.find((c) => c.nome === nome)?.tipo ?? 'variavel'
+}
+
+/**
  * O vencimento do mês seguinte de uma conta mensal, **com âncora**.
  *
  * `diaDaSerie` é o dia ORIGINAL em que a conta foi cadastrada (1–31), e é ele

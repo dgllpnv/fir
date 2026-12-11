@@ -13,6 +13,7 @@ import type pg from 'pg'
 import type { z } from 'zod'
 import { itensDaAnalise } from '../../estoque/analise.service'
 import { movimentosDosItens, quantidadeNaSaida } from '../../estoque/movimentos.repositorio'
+import { categoriasComId } from '../../financeiro/categorias-de-despesa'
 import { contasDoPeriodo } from '../../financeiro/contas.service'
 import { pacientesQuePodemTerSaldo, saldosDe } from '../../financeiro/saldo.repositorio'
 import { type ContextoDaConsulta, cortar, emDataBr, type Linha, periodoEmTexto, type SaidaDaConsulta } from '../consultas'
@@ -130,8 +131,14 @@ export async function contas(
   ctx: ContextoDaConsulta,
   f: FiltrosDoRelatorio<'contas'>,
 ): Promise<SaidaDaConsulta<Linha<typeof LinhaConta>, z.input<typeof ResumoContas>>> {
-  // A categoria é da lista fechada (`CATEGORIAS_DESP`), e a tela Contas agrupa por ela.
-  const todas = (await contasDoPeriodo(c, ctx.clinicaId, f, f.situacao)).filter((x) => f.categoria === undefined || x.categoria === f.categoria)
+  // Uma das dez pelo nome, ou uma da clínica pelo id (ADR 2026-12-11). A conta
+  // guarda o nome, então o id vira nome aqui, só dentro da clínica.
+  let categoria: string | undefined = f.categoria
+  if (f.categoriaId !== undefined) {
+    categoria = (await categoriasComId(c, ctx.clinicaId)).find((x) => x.id === f.categoriaId)?.nome
+    if (categoria === undefined) throw new UnprocessableEntityException('Categoria não encontrada nesta clínica.')
+  }
+  const todas = (await contasDoPeriodo(c, ctx.clinicaId, f, f.situacao)).filter((x) => categoria === undefined || x.categoria === categoria)
   let valor = Dinheiro.zero()
   let pago = Dinheiro.zero()
   for (const x of todas) {
@@ -155,7 +162,7 @@ export async function contas(
     filtrosEmTexto: [
       `Vencimento: ${emDataBr(f.de)} a ${emDataBr(f.ate)}`,
       SITUACAO_EM_TEXTO[f.situacao],
-      ...(f.categoria === undefined ? [] : [`Categoria: ${f.categoria}`]),
+      ...(categoria === undefined ? [] : [`Categoria: ${categoria}`]),
     ],
     pacienteIds: [],
     optIn: [],

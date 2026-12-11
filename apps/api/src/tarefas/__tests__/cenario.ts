@@ -347,6 +347,7 @@ export async function limparFinanceiro(c: Cenario): Promise<void> {
   for (const tabela of [
     'outras_entradas',
     'categorias_de_entrada',
+    'categorias_de_despesa',
     'caixa_por_forma',
     'caixas_do_dia',
     'caixas_reabertos',

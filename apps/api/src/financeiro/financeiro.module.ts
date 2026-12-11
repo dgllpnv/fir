@@ -3,7 +3,8 @@ import { provedorDeRelogio } from '../comum/relogio'
 import { CaixaController } from './caixa.controller'
 import { CaixaService } from './caixa.service'
 import { CobrancasController } from './cobrancas.controller'
-import { ContasController } from './contas.controller'
+import { CategoriasDeDespesaController, ContasController } from './contas.controller'
+import { CategoriasDeDespesaService } from './categorias-de-despesa'
 import { ContasService } from './contas.service'
 import { HojeFinanceiroService } from './hoje-financeiro.service'
 import { CobrancasService } from './cobrancas.service'
@@ -41,12 +42,14 @@ import { VisaoDoMesService } from './visao-do-mes.service'
     VisaoDoMesController,
     OutrasEntradasController,
     CategoriasDeEntradaController,
+    CategoriasDeDespesaController,
   ],
   providers: [
     RecebimentosService,
     CobrancasService,
     CaixaService,
     ContasService,
+    CategoriasDeDespesaService,
     HojeFinanceiroService,
     VisaoDoMesService,
     OutrasEntradasService,

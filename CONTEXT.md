@@ -351,6 +351,9 @@ Dinheiro que entrou na clínica e **não é de paciente** (aluguel de sala, reem
 ### `Categoria de entrada` (`categorias_de_entrada`)
 Nome (2–60, único por clínica sem caixa nem acento) que classifica uma `Outra entrada`. Cadastro por clínica com `contas.gerir`. Desativa, nunca exclui; a categoria desativada continua legível nas entradas antigas.
 
+### `Categoria de despesa` (`CATEGORIAS_DESP` + `categorias_de_despesa`)
+O que classifica uma conta a pagar, sempre **fixa** ou **variável**. As **dez** do MANUAL cap. 14 são iguais em toda clínica e não mudam. A clínica **inclui** outras (2–40, nome único sem caixa nem acento, e nunca igual a uma das dez), com `contas.gerir`. Nome e tipo não mudam depois; desativa, nunca exclui. A conta guarda o nome. `Outras despesas` é sempre a última e recebe o nome desconhecido na Visão do mês. ADR 2026-12-11.
+
 ### `Venda a prazo`
 A linha de `recebimentos` com **`valor = 0`, `valor_aberto > 0` e forma vazia**: o programa fechou, a paciente não pagou nada hoje e deve tudo. Decisão **D-9** do dono (2026-10-26), e o protótipo faz o mesmo — *"fechou, paga depois"*.
 

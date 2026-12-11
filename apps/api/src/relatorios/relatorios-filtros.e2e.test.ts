@@ -427,7 +427,34 @@ describe('relatório 10 — categoria', () => {
     expect(r.statusCode, r.text).toBe(200)
     expect(r.body.linhas.map((l: { descricao: string }) => l.descricao)).toEqual(['Anúncio'])
     expect(r.body.resumo).toEqual({ contas: 1, valor: '40000', valorPago: '0' })
+    // O nome é da lista fechada: texto livre nunca é filtro (LGPD L-IN-7).
     expect((await executar('contas', { ...OUTUBRO, categoria: 'Aluguel' })).statusCode).toBe(422)
+  })
+
+  it('a categoria da clínica vai pelo id (ADR 2026-12-11); a da vizinha é 422; nome e id juntos é 422', async () => {
+    const nova = (
+      await c.migrate.query<{ id: string }>(
+        `INSERT INTO categorias_de_despesa (clinica_id, nome, tipo) VALUES ($1, 'Arrendamento', 'fixa') RETURNING id`,
+        [c.clinica],
+      )
+    ).rows[0]!.id
+    const daVizinha = (
+      await c.migrate.query<{ id: string }>(
+        `INSERT INTO categorias_de_despesa (clinica_id, nome, tipo) VALUES ($1, 'Arrendamento', 'fixa') RETURNING id`,
+        [c.outraClinica],
+      )
+    ).rows[0]!.id
+    await c.migrate.query(
+      `INSERT INTO contas_a_pagar (clinica_id, descricao, categoria, valor, vencimento, responsavel_id, forma_prevista)
+       VALUES ($1, 'Máquina', 'Arrendamento', 90000, '2026-10-15', $2, 'Boleto')`,
+      [c.clinica, c.pessoas['beatriz']],
+    )
+    const r = await executar('contas', { ...OUTUBRO, categoriaId: nova })
+    expect(r.statusCode, r.text).toBe(200)
+    expect(r.body.linhas.map((l: { descricao: string }) => l.descricao)).toEqual(['Máquina'])
+    expect(r.body.resumo).toEqual({ contas: 1, valor: '90000', valorPago: '0' })
+    expect((await executar('contas', { ...OUTUBRO, categoriaId: daVizinha })).statusCode).toBe(422)
+    expect((await executar('contas', { ...OUTUBRO, categoria: 'Marketing', categoriaId: nova })).statusCode).toBe(422)
   })
 })
 

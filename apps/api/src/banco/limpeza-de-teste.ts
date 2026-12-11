@@ -322,6 +322,7 @@ const EM_ORDEM_DE_APAGAR = [
   // aqui: sai em CASCATA com `recebimentos`, a primeira da lista.)
   'outras_entradas',
   'categorias_de_entrada',
+  'categorias_de_despesa',
   'caixa_por_forma',
   'caixas_do_dia',
   // O histórico dos reabertos (0115) aponta para `pessoas`. O dono apaga
