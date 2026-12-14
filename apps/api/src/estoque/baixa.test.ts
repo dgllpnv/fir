@@ -1,4 +1,4 @@
-import { Quantidade, ehOk, saldoEmMedida } from '@fir/domain'
+import { Quantidade, ehOk, saldoDerivado } from '@fir/domain'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Ator, PessoaId } from '../banco/ator'
@@ -97,6 +97,11 @@ const pedido = (tarefaId: string, insumos: PedidoDeBaixa['insumos']): PedidoDeBa
 /** 2,5 mg = meia ampola de um frasco de 5 mg que não aproveita sobra. */
 const DOSE = Quantidade.deMilesimos(2_500n, 'mg')
 const UMA_SERINGA = Quantidade.deMilesimos(1_000n, 'un.')
+/**
+ * O saldo do frasco é gravado em mg, a unidade de uso (ADR 2026-12-13): uma
+ * ampola são 5.000 milésimos de mg, e o SQL de semente fala nessa unidade.
+ */
+const AMPOLA = 5_000n
 
 /** O saldo por (item, lote), DERIVADO — a leitura que substitui `saldoPorLote()`. */
 async function saldoPorLote(): Promise<Map<string, bigint>> {
@@ -240,7 +245,7 @@ beforeEach(async () => {
   await apagarMovimentosDeEstoqueDeTeste(migrate, clinica)
   await migrate.query(
     `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia, lote)
-     VALUES ($1, $2, 'contagem', 4000, $3, $4)`,
+     VALUES ($1, $2, 'contagem', 20000, $3, $4)`,
     [clinica, frasco, DIA, LOTE_LONGE],
   )
 })
@@ -262,7 +267,7 @@ describe('BaixaRelacional — a baixa', () => {
     expect(doFrasco.map((m) => m.tipo)).toEqual(['consumo', 'descarte'])
     // 0,5 ampola na paciente + 0,5 ampola de sobra = **o FRASCO INTEIRO** saiu
     // da prateleira. Nunca um arredondamento (regra 15).
-    expect(doFrasco.reduce((s, m) => s + BigInt(m.milesimos), 0n)).toBe(-1_000n)
+    expect(doFrasco.reduce((s, m) => s + BigInt(m.milesimos), 0n)).toBe(-AMPOLA)
     // E a seringa gera UM: descartável não tem sobra de frasco aberto.
     expect(ms.filter((m) => m.item_id === seringa)).toHaveLength(1)
   })
@@ -270,7 +275,7 @@ describe('BaixaRelacional — a baixa', () => {
   it('o LOTE sai do FIFO de validade, e a sobra vai no MESMO lote', async () => {
     await migrate.query(
       `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia, lote)
-       VALUES ($1, $2, 'entrada', 2000, $3, $4)`,
+       VALUES ($1, $2, 'entrada', 10000, $3, $4)`,
       [clinica, frasco, DIA, LOTE_PERTO],
     )
 
@@ -320,7 +325,7 @@ describe('BaixaRelacional — desfazer', () => {
 
     // O saldo volta ao ponto inicial: 4 ampolas. Compensar só o consumo
     // deixaria 3,5 para sempre — meio frasco desaparecido, sem erro na tela.
-    expect(await saldoPorLote()).toEqual(new Map([[`${frasco}#${LOTE_LONGE}`, 4_000n]]))
+    expect(await saldoPorLote()).toEqual(new Map([[`${frasco}#${LOTE_LONGE}`, 4n * AMPOLA]]))
 
     const ms = await movimentos()
     expect(ms.filter((m) => m.compensa_id !== null)).toHaveLength(2)
@@ -331,7 +336,7 @@ describe('BaixaRelacional — desfazer', () => {
   it('desfazer usa o MESMO LOTE — saldo certo com lote errado é a dose do frasco vencido', async () => {
     await migrate.query(
       `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia, lote)
-       VALUES ($1, $2, 'entrada', 2000, $3, $4)`,
+       VALUES ($1, $2, 'entrada', 10000, $3, $4)`,
       [clinica, frasco, DIA, LOTE_PERTO],
     )
     await emTransacao((tx) =>
@@ -343,8 +348,8 @@ describe('BaixaRelacional — desfazer', () => {
     // que vence perto. Devolver ao lote errado daria o mesmo saldo TOTAL.
     expect(await saldoPorLote()).toEqual(
       new Map([
-        [`${frasco}#${LOTE_LONGE}`, 4_000n],
-        [`${frasco}#${LOTE_PERTO}`, 2_000n],
+        [`${frasco}#${LOTE_LONGE}`, 4n * AMPOLA],
+        [`${frasco}#${LOTE_PERTO}`, 2n * AMPOLA],
       ]),
     )
   })
@@ -368,7 +373,7 @@ describe('BaixaRelacional — desfazer', () => {
     await emTransacao((tx) => baixa.desfazer(tx, clinica, tarefaS1, 'sessao-reaberta'))
     await emTransacao((tx) => baixa.desfazer(tx, clinica, tarefaS1, 'programa-excluido'))
 
-    expect(await saldoPorLote()).toEqual(new Map([[`${frasco}#${LOTE_LONGE}`, 4_000n]]))
+    expect(await saldoPorLote()).toEqual(new Map([[`${frasco}#${LOTE_LONGE}`, 4n * AMPOLA]]))
     expect((await movimentos()).filter((m) => m.compensa_id !== null)).toHaveLength(2)
   })
 
@@ -456,7 +461,7 @@ describe('BaixaRelacional — desfazer', () => {
     await emTransacao((tx) => baixa.desfazer(tx, clinica, tarefaS1, 'sessao-reaberta'))
 
     // Uma sessão voltou, a outra não: −1 ampola, de uma aplicação só.
-    expect(await saldoPorLote()).toEqual(new Map([[`${frasco}#${LOTE_LONGE}`, 3_000n]]))
+    expect(await saldoPorLote()).toEqual(new Map([[`${frasco}#${LOTE_LONGE}`, 3n * AMPOLA]]))
   })
 
   /**
@@ -477,7 +482,7 @@ describe('BaixaRelacional — desfazer', () => {
         await apagarMovimentosDeEstoqueDeTeste(migrate, clinica)
         await migrate.query(
           `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia, lote)
-           VALUES ($1, $2, 'contagem', 4000, $3, $4)`,
+           VALUES ($1, $2, 'contagem', 20000, $3, $4)`,
           [clinica, frasco, DIA, LOTE_LONGE],
         )
 
@@ -496,7 +501,7 @@ describe('BaixaRelacional — desfazer', () => {
         // Saldo E LOTE no ponto inicial. Nada de ponto flutuante em ponto
         // nenhum: `bigint` de milésimos, do banco ao domínio.
         expect(await saldoPorLote(), `dose ${emMg} mg, ${voltas} voltas`).toEqual(
-          new Map([[`${frasco}#${LOTE_LONGE}`, 4_000n]]),
+          new Map([[`${frasco}#${LOTE_LONGE}`, 4n * AMPOLA]]),
         )
       }
     }
@@ -519,7 +524,7 @@ describe('BaixaRelacional — desfazer', () => {
 
   it('o SALDO DERIVADO do domínio lê o mesmo número que a soma do banco', async () => {
     /**
-     * A ponte entre as duas leituras: `saldoEmMedida` (domínio, a partir dos
+     * A ponte entre as duas leituras: `saldoDerivado` (domínio, a partir dos
      * movimentos) e o `sum()` do Postgres. Elas têm de concordar — e concordam
      * porque **não há contagem no meio** neste cenário; onde houver, só o
      * domínio está certo, porque a contagem REINICIA em vez de somar. É por
@@ -529,10 +534,10 @@ describe('BaixaRelacional — desfazer', () => {
       baixa.baixar(tx, pedido(tarefaS1, [{ itemId: frasco, quantidade: DOSE, principal: true }])),
     )
     const doDominio = await emTransacao(async (tx) =>
-      saldoEmMedida(await movimentosDoItem(tx, frasco), 'ampola'),
+      saldoDerivado(await movimentosDoItem(tx, frasco), 'mg'),
     )
-    expect(doDominio.saldo.milesimos).toBe(3_000n)
+    expect(doDominio.saldo.milesimos).toBe(3n * AMPOLA)
     expect(doDominio.semContagem).toBe(false)
-    expect([...(await saldoPorLote()).values()]).toEqual([3_000n])
+    expect([...(await saldoPorLote()).values()]).toEqual([3n * AMPOLA])
   })
 })

@@ -7,12 +7,21 @@ import type {
   ResumoEntradasDeEstoque,
   ResumoSaldosEmAberto,
 } from '@fir/contracts'
-import { custoDaQuantidade, Dinheiro, inicioDoDia, Quantidade, somarDias, type MovimentoDeEstoque } from '@fir/domain'
+import {
+  custoDaQuantidade,
+  Dinheiro,
+  inicioDoDia,
+  milesimosPorMedida,
+  Quantidade,
+  somarDias,
+  unidadeDoSaldo,
+  type MovimentoDeEstoque,
+} from '@fir/domain'
 import { UnprocessableEntityException } from '@nestjs/common'
 import type pg from 'pg'
 import type { z } from 'zod'
 import { itensDaAnalise } from '../../estoque/analise.service'
-import { movimentosDosItens, quantidadeNaSaida } from '../../estoque/movimentos.repositorio'
+import { movimentoParaSaida, movimentosDosItens, quantidadeNaSaida, unidadesDe } from '../../estoque/movimentos.repositorio'
 import { categoriasComId } from '../../financeiro/categorias-de-despesa'
 import { contasDoPeriodo } from '../../financeiro/contas.service'
 import { pacientesQuePodemTerSaldo, saldosDe } from '../../financeiro/saldo.repositorio'
@@ -245,11 +254,13 @@ export async function entradasDeEstoque(
   const custoDe = new Map(custos.rows.map((x) => [x.id, x.custo]))
   let total = Dinheiro.zero()
   const calculados = escolhidos.map(({ item, mov }) => {
-    const q = Quantidade.deMilesimos(mov.milesimos, item.medida)
+    // Gravado na unidade do saldo; o custo é por medida (ADR 2026-12-13).
+    const unidades = unidadesDe(item)
+    const noSaldo = Quantidade.deMilesimos(mov.milesimos, unidadeDoSaldo(unidades))
     const unitario = custoDe.get(mov.id) ?? item.custo ?? '0'
-    const custo = custoDaQuantidade(q, Dinheiro.deCentavos(BigInt(unitario)))
+    const custo = custoDaQuantidade(noSaldo, Dinheiro.deCentavos(BigInt(unitario)), milesimosPorMedida(unidades))
     total = total.mais(custo)
-    return { item, mov, q, custo }
+    return { item, mov, q: movimentoParaSaida(mov.milesimos, item), custo }
   })
 
   const { linhas, truncado } = cortar(calculados, ctx.limite)
@@ -259,7 +270,7 @@ export async function entradasDeEstoque(
       itemId: item.id,
       data: mov.dia,
       item: item.nome,
-      quantidadeEmEstoque: quantidadeNaSaida(q),
+      quantidadeEmEstoque: q,
       unidade: item.medida,
       lote: mov.lote,
       custo: custo.centavos.toString(),

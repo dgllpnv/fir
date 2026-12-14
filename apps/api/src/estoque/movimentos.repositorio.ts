@@ -1,12 +1,15 @@
 import {
   type ItemComUnidades,
   type MovimentoDeEstoque,
-  type Quantidade,
+  Quantidade,
   type TipoDeMovimento,
+  doSaldoParaMedida,
+  ehErro,
   loteSugerido,
-  saldoEmMedida,
+  paraSaldo,
+  unidadeDoSaldo,
 } from '@fir/domain'
-import { NotFoundException } from '@nestjs/common'
+import { NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import type { PessoaId } from '../banco/ator'
 import type { ClinicaId } from '../banco/clinica-id'
 import type { Transacao } from '../banco/transacao'
@@ -18,7 +21,7 @@ import type { Transacao } from '../banco/transacao'
  * a baixa automática da sessão, e o `desfazer` dela. Quatro caminhos, e é
  * exatamente a situação que o `CLAUDE.md` descreve: o quarto não é revisado com
  * o cuidado do primeiro. Então os quatro passam por `gravarMovimento`, e as
- * invariantes que o banco não alcança — a conversão para `medida`, o sinal, o
+ * invariantes que o banco não alcança — a conversão para a unidade do saldo, o sinal, o
  * lote — ficam aqui, antes do `INSERT`.
  *
  * **Nada aqui abre transação.** Todos recebem a transação de quem chama, porque
@@ -182,11 +185,7 @@ export async function loteParaSaida(
   item: ItemParaMovimento,
 ): Promise<string | null> {
   if (!item.controlaValidade) return null
-  return loteSugerido(await movimentosDoItem(tx, item.id), item.medida)
-}
-
-export async function saldoDoItem(tx: Transacao, item: ItemParaMovimento) {
-  return saldoEmMedida(await movimentosDoItem(tx, item.id), item.medida)
+  return loteSugerido(await movimentosDoItem(tx, item.id), unidadeDoSaldo(item))
 }
 
 export type MovimentoParaGravar = {
@@ -194,7 +193,7 @@ export type MovimentoParaGravar = {
   readonly itemId: string
   readonly tipo: TipoDeMovimento
   /**
-   * **ASSINADO e em `medida`.** Quem chama já converteu por `paraMedida` e já
+   * **ASSINADO e na unidade do saldo** (ADR 2026-12-13). Quem chama já converteu por `paraSaldo` e já
    * aplicou o sinal. O `CHECK sinal_combina_com_tipo` da 0015 é a rede: um
    * consumo positivo é recusado pelo banco, não por este arquivo.
    */
@@ -287,3 +286,76 @@ export const quantidadeNaSaida = (q: Quantidade) => ({
   unidade: q.unidade,
   texto: q.formatar(),
 })
+
+/**
+ * As colunas de unidade de um item, como qualquer consulta as traz: basta
+ * `i.medida, i.unid_uso, i.fator_uso::text AS fator_uso` no `SELECT`.
+ */
+export type UnidadesDaLinha = {
+  readonly medida: string
+  readonly unid_uso: string | null
+  readonly fator_uso: string | null
+}
+
+/** `unidadesDaLinha('i')` no `SELECT` traz o que `unidadesDe` precisa. */
+export const unidadesDaLinha = (alias: string) =>
+  `${alias}.medida, ${alias}.unid_uso, ${alias}.fator_uso::text AS fator_uso`
+
+/**
+ * O item, na forma que o domínio converte, a partir das colunas de unidade.
+ * Compra fica de fora: o saldo nunca é guardado nela, e a exibição em `medida`
+ * só precisa da unidade de uso.
+ */
+export const unidadesDe = (l: UnidadesDaLinha): ItemComUnidades => ({
+  medida: l.medida,
+  unidCompra: null,
+  fatorCompra: null,
+  unidUso: l.unid_uso,
+  fatorUso: l.fator_uso === null ? null : BigInt(l.fator_uso),
+  aproveitaSobra: true,
+})
+
+/**
+ * **O valor GRAVADO, mostrado em `medida`** (ADR 2026-12-13): o saldo é
+ * guardado na menor unidade do item, e a tela fala em frascos. Arredonda no
+ * milésimo da medida, só aqui; some antes de chamar.
+ */
+export const naMedida = (milesimos: bigint, l: UnidadesDaLinha): Quantidade => {
+  const item = unidadesDe(l)
+  return doSaldoParaMedida(Quantidade.deMilesimos(milesimos, unidadeDoSaldo(item)), item)
+}
+
+/** O mesmo, pronto para a resposta da API. */
+export const naMedidaParaSaida = (milesimos: bigint, l: UnidadesDaLinha) =>
+  quantidadeNaSaida(naMedida(milesimos, l))
+
+/**
+ * Um MOVIMENTO, na resposta: em `medida`, com a dose ao lado quando o item tem
+ * unidade de uso ("0,042 Frasco · 2,5 mg"). A dose é o número que a
+ * enfermagem digitou; sem ela, a lista mostraria só o frasco arredondado.
+ */
+export const movimentoParaSaida = (milesimos: bigint, l: UnidadesDaLinha) => {
+  const item = unidadesDe(l)
+  const emMedida = naMedida(milesimos, l)
+  const unidade = unidadeDoSaldo(item)
+  return {
+    milesimos: emMedida.milesimos.toString(),
+    unidade: emMedida.unidade,
+    texto:
+      unidade === item.medida
+        ? emMedida.formatar()
+        : `${emMedida.formatar()} · ${Quantidade.deMilesimos(milesimos, unidade).formatar()}`,
+  }
+}
+
+/**
+ * Uma quantidade digitada em `medida` (a contagem, o mínimo, o saldo inicial)
+ * convertida para a unidade do saldo, pela porta do domínio. É multiplicação
+ * pelo `fator_uso` (1 Frasco = 60 mg → × 60); se não fechar inteira (fator
+ * com fração de milésimo), é 422 com a frase do domínio, nunca um arredondamento.
+ */
+export const daMedidaParaSaldo = (milesimosEmMedida: bigint, l: UnidadesDaLinha): bigint => {
+  const r = paraSaldo(Quantidade.deMilesimos(milesimosEmMedida, l.medida), unidadesDe(l))
+  if (ehErro(r)) throw new UnprocessableEntityException(r.erro.mensagem)
+  return r.valor.milesimos
+}

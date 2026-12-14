@@ -8,12 +8,18 @@ import {
   type ClasseAbc,
   type ItemComUnidades,
   curvaABC,
-  deMedidaParaExibicao,
+  doSaldoParaExibicao,
+  doSaldoParaMedida,
   ehAltoValor,
+  ehErro,
   ehOk,
   gtinCanonico,
   lotesComSaldo,
-  saldoEmMedida,
+  milesimosPorMedida,
+  paraSaldo,
+  Quantidade,
+  saldoDerivado,
+  unidadeDoSaldo,
 } from '@fir/domain'
 import {
   ConflictException,
@@ -173,13 +179,22 @@ export class ItensService {
             'Este item controla validade: informe o vencimento do que foi contado.',
           )
         }
+        // Contada em `medida` (é a prateleira que se conta), gravada na unidade
+        // do saldo (ADR 2026-12-13): 1 Frasco de 60 mg vira 60 mg.
+        const contado = paraSaldo(Quantidade.deMilesimos(d.inicial.quantidade, d.medida), {
+          medida: d.medida,
+          unidCompra: null,
+          fatorCompra: null,
+          unidUso: d.uso.tem ? d.uso.unidade : null,
+          fatorUso: d.uso.tem ? d.uso.fator : null,
+          aproveitaSobra: d.aproveitaSobra,
+        })
+        if (ehErro(contado)) throw new UnprocessableEntityException(contado.erro.mensagem)
         await gravarMovimento(c, {
           clinicaId: ctx.clinicaId,
           itemId: id,
           tipo: 'contagem',
-          // Já em `medida`: é a prateleira que se conta, e o contrato declara a
-          // quantidade inicial nessa unidade.
-          milesimos: d.inicial.quantidade,
+          milesimos: contado.valor.milesimos,
           dia: diaDaClinica(this.relogio, fuso),
           lote: d.inicial.lote ?? null,
           obs: 'Inventário inicial',
@@ -202,7 +217,9 @@ export class ItensService {
   async editar(ctx: Contexto, id: string, d: EditarItemEstoque): Promise<ItemNaLista> {
     return this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
       const atual = await linhaPorId(c, id)
-      await this.gravar(c, ctx, mesclar(atual, d), id)
+      const novo = mesclar(atual, d)
+      await exigirUnidadesDoSaldoIntactas(c, atual, novo)
+      await this.gravar(c, ctx, novo, id)
       return umPorId(c, id, ctx.clinicaCodigo)
     })
   }
@@ -390,6 +407,36 @@ async function linhaPorId(c: pg.PoolClient, id: string): Promise<LinhaDeItem> {
 }
 
 /**
+ * **Unidade de estoque, unidade de uso e fator de uso não mudam depois do
+ * primeiro movimento** (ADR 2026-12-13).
+ *
+ * Todo valor gravado do item está em milésimos da unidade do saldo, que sai
+ * desses três campos. Trocar qualquer um deles faria o histórico inteiro
+ * mudar de significado: o "1 Frasco" contado ontem viraria outra quantidade.
+ * Unidade e fator de COMPRA continuam livres, porque só valem na entrada. A
+ * 0129 tem a mesma regra num gatilho; aqui ela sai com a frase para a tela.
+ */
+async function exigirUnidadesDoSaldoIntactas(
+  c: pg.PoolClient,
+  atual: LinhaDeItem,
+  novo: SalvarItemEstoque,
+): Promise<void> {
+  const usoNovo = novo.uso.tem ? novo.uso : null
+  const mudou =
+    novo.medida !== atual.medida ||
+    (usoNovo?.unidade ?? null) !== atual.unid_uso ||
+    (usoNovo === null ? null : usoNovo.fator.toString()) !== atual.fator_uso
+  if (!mudou) return
+  const r = await c.query('SELECT 1 FROM movimentos_de_estoque WHERE item_id = $1 LIMIT 1', [atual.id])
+  if (r.rowCount === 0) return
+  throw new UnprocessableEntityException(
+    'Este item já tem movimentos registrados, e a unidade de estoque e a unidade de uso ' +
+      '(com o quanto cabe em uma) não mudam depois disso: o histórico mudaria de significado. ' +
+      'Se o cadastro estava errado, crie um item novo e desative este.',
+  )
+}
+
+/**
  * O CATÁLOGO INTEIRO: linhas, movimentos e a curva ABC, lidos **uma vez**.
  *
  * Existe como uma função só porque a curva é relativa por definição — "este
@@ -406,7 +453,7 @@ async function linhaPorId(c: pg.PoolClient, id: string): Promise<LinhaDeItem> {
  */
 type Catalogo = {
   readonly linhas: readonly LinhaDeItem[]
-  readonly movs: Map<string, Parameters<typeof saldoEmMedida>[0]>
+  readonly movs: Map<string, Parameters<typeof saldoDerivado>[0]>
   readonly abc: Map<string, ClasseAbc>
   readonly codigoDaClinica: string
 }
@@ -430,9 +477,13 @@ async function catalogo(c: pg.PoolClient, clinicaCodigo: string): Promise<Catalo
         .filter((l) => l.ativo)
         .map((l) => ({
           id: l.id,
+          // Em `medida`, porque o custo é por medida: no saldo em mg, o frasco
+          // de 60 mg pesaria 60 vezes mais que o vizinho na curva.
           valor:
-            saldoEmMedida(movs.get(l.id) ?? [], l.medida).saldo.milesimos *
-            BigInt(l.custo ?? '0'),
+            doSaldoParaMedida(
+              saldoDerivado(movs.get(l.id) ?? [], unidadeDoSaldo(unidadesDe(l))).saldo,
+              unidadesDe(l),
+            ).milesimos * BigInt(l.custo ?? '0'),
         })),
     ),
     codigoDaClinica: clinicaCodigo,
@@ -454,7 +505,9 @@ function paraSaida(l: LinhaDeItem, cat: Catalogo): ItemNaLista {
   const movs = cat.movs.get(l.id) ?? []
   const classe = cat.abc.get(l.id) ?? 'C'
   const u = unidadesDe(l)
-  const { saldo, semContagem } = saldoEmMedida(movs, l.medida)
+  // Somado na unidade do saldo, mostrado em `medida` (ADR 2026-12-13).
+  const { saldo: noSaldo, semContagem } = saldoDerivado(movs, unidadeDoSaldo(u))
+  const saldo = doSaldoParaMedida(noSaldo, u)
   const minimo = l.minimo === null ? null : BigInt(l.minimo)
 
   /**
@@ -466,11 +519,11 @@ function paraSaida(l: LinhaDeItem, cat: Catalogo): ItemNaLista {
    * mostra só a `medida`, que é a verdade do estoque, e a conversão de
    * exibição some.
    */
-  const emUso = deMedidaParaExibicao(saldo, u, 'uso')
+  const emUso = doSaldoParaExibicao(noSaldo, u, 'uso')
   // Os lotes com saldo, em ordem de validade — o FIFO inteiro (regra 15). A
   // ficha do item os mostra, e `loteSugerido` é o primeiro deles: uma segunda
   // consulta para "qual vence antes" seria a segunda implementação do FIFO.
-  const lotes = lotesComSaldo(movs, l.medida)
+  const lotes = lotesComSaldo(movs, unidadeDoSaldo(u))
 
   return {
     id: l.id,
@@ -500,9 +553,10 @@ function paraSaida(l: LinhaDeItem, cat: Catalogo): ItemNaLista {
      * reposição nunca nasceria. O protótipo escreve `Number(it.minimo) > 0`, o
      * que acerta por acidente e perde o item cujo mínimo legítimo é zero.
      */
-    abaixoDoMinimo: minimo !== null && saldo.milesimos < minimo,
+    // O mínimo é cadastro, em `medida`; a comparação é exata, sem arredondar o saldo.
+    abaixoDoMinimo: minimo !== null && noSaldo.milesimos * 1000n < minimo * milesimosPorMedida(u),
     loteSugerido: lotes[0]?.lote ?? null,
-    lotes: lotes.map((x) => ({ lote: x.lote, quantidade: quantidadeNaSaida(x.saldo) })),
+    lotes: lotes.map((x) => ({ lote: x.lote, quantidade: quantidadeNaSaida(doSaldoParaMedida(x.saldo, u)) })),
     gtin: l.gtin,
     /**
      * A ETIQUETA QR, montada no SERVIDOR.

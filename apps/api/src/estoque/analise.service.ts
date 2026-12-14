@@ -1,9 +1,10 @@
 import type { AnaliseDoEstoque, ItemNaAnalise } from '@fir/contracts'
 import {
   Dinheiro,
-  Quantidade,
   analiseDoPeriodo,
+  milesimosPorMedida,
   somarDias,
+  unidadeDoSaldo,
   valorDaFalta as valorDaFaltaNoItem,
 } from '@fir/domain'
 import type pg from 'pg'
@@ -13,7 +14,7 @@ import { BancoService } from '../banco/banco.service'
 import type { ClinicaId } from '../banco/clinica-id'
 import { RELOGIO, type Relogio } from '../comum/relogio'
 import { diaDaClinica } from './dia-da-clinica'
-import { movimentosDosItens, quantidadeNaSaida } from './movimentos.repositorio'
+import { movimentosDosItens, naMedidaParaSaida, unidadesDe } from './movimentos.repositorio'
 
 /**
  * A ABA **ANÁLISE** — "o que saiu sem registro", item a item.
@@ -48,6 +49,8 @@ export type LinhaDeItem = {
   nome: string
   categoria: string
   medida: string
+  unid_uso: string | null
+  fator_uso: string | null
   controla_validade: boolean
   custo: string | null
   local_id: string | null
@@ -61,7 +64,8 @@ export type LinhaDeItem = {
  */
 export async function itensDaAnalise(c: pg.PoolClient): Promise<LinhaDeItem[]> {
   const r = await c.query<LinhaDeItem>(
-    `SELECT i.id, i.nome, i.categoria, i.medida, i.controla_validade,
+    `SELECT i.id, i.nome, i.categoria, i.medida, i.unid_uso, i.fator_uso::text AS fator_uso,
+            i.controla_validade,
             i.custo::text AS custo, i.local_id, l.nome AS local
        FROM itens_de_estoque i
        LEFT JOIN locais_de_estoque l ON l.id = i.local_id
@@ -111,8 +115,9 @@ export async function analiseNaConexao(c: pg.PoolClient, de: string, ate: string
     let itensSemContagens = 0
 
     const itens = r.rows.map((l): ItemNaAnalise => {
-      const a = analiseDoPeriodo(movs.get(l.id) ?? [], de, ate, l.medida)
-      const q = (m: bigint) => quantidadeNaSaida(Quantidade.deMilesimos(m, l.medida))
+      // A conta na unidade do saldo; a tela em `medida` (ADR 2026-12-13).
+      const a = analiseDoPeriodo(movs.get(l.id) ?? [], de, ate, unidadeDoSaldo(unidadesDe(l)))
+      const q = (m: bigint) => naMedidaParaSaida(m, l)
       const cabecalho = {
         itemId: l.id,
         nome: l.nome,
@@ -144,6 +149,7 @@ export async function analiseNaConexao(c: pg.PoolClient, de: string, ate: string
       const valor = valorDaFaltaNoItem(
         a.diferenca,
         Dinheiro.deCentavos(BigInt(l.custo ?? '0')),
+        milesimosPorMedida(unidadesDe(l)),
       )
       if (a.diferenca.milesimos < 0n) {
         itensComFalta++

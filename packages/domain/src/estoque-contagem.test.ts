@@ -6,7 +6,7 @@ import {
   type MovimentoDeEstoque,
   loteSugerido,
   lotesComSaldo,
-  saldoEmMedida,
+  saldoDerivado,
 } from './estoque'
 
 /**
@@ -48,7 +48,7 @@ const mov = (
  * `validades: [{v, q}]` dentro de um movimento só; aqui o array é impossível
  * (uma coluna `lote` por linha), então o que amarra as linhas é `contagemId`.
  *
- * **Sem o grupo, `saldoEmMedida` leria só a ÚLTIMA linha** — o item com três
+ * **Sem o grupo, `saldoDerivado` leria só a ÚLTIMA linha** — o item com três
  * lotes contados mostraria o saldo do último, e os outros dois frascos
  * desapareceriam do estoque sem nenhum erro na tela.
  */
@@ -61,7 +61,7 @@ const movDeGrupo = (
 
 describe('contagem em VÁRIOS LOTES — o grupo é o ponto de partida', () => {
   it('as três linhas da mesma contagem SOMAM, e não se sobrescrevem', () => {
-    const s = saldoEmMedida(
+    const s = saldoDerivado(
       [
         movDeGrupo(2_000n, '2026-03-01', '2026-06-30', 'c1'),
         movDeGrupo(1_000n, '2026-03-01', '2026-09-30', 'c1'),
@@ -75,7 +75,7 @@ describe('contagem em VÁRIOS LOTES — o grupo é o ponto de partida', () => {
   })
 
   it('o grupo reinicia a história: o que veio ANTES dele não conta', () => {
-    const s = saldoEmMedida(
+    const s = saldoDerivado(
       [
         mov('entrada', 9_000n, '2026-01-01'),
         movDeGrupo(2_000n, '2026-03-01', '2026-06-30', 'c1'),
@@ -88,7 +88,7 @@ describe('contagem em VÁRIOS LOTES — o grupo é o ponto de partida', () => {
   })
 
   it('a contagem MAIS NOVA vence a antiga, grupo contra grupo', () => {
-    const s = saldoEmMedida(
+    const s = saldoDerivado(
       [
         movDeGrupo(2_000n, '2026-03-01', '2026-06-30', 'c1'),
         movDeGrupo(1_000n, '2026-03-01', '2026-09-30', 'c1'),
@@ -115,7 +115,7 @@ describe('contagem em VÁRIOS LOTES — o grupo é o ponto de partida', () => {
   it('a contagem SOLTA (sem grupo) continua sendo um ponto de partida sozinha', () => {
     // `movEstoque` com tipo `contagem` grava uma linha sem `contagemId`. Ela
     // não pode arrastar a linha de outra contagem do mesmo dia.
-    const s = saldoEmMedida(
+    const s = saldoDerivado(
       [mov('contagem', 2_000n, '2026-03-01'), mov('contagem', 7_000n, '2026-03-01')],
       'ampola',
     )
@@ -244,7 +244,7 @@ describe('analiseDaContagem — a diferença é RELATADA, nunca corrigida (regra
           // regra 11, por outro caminho. Duas contas que divergem seriam dois
           // números para a mesma pergunta.
           const semAContagem = movs.filter((m) => m.contagemId !== 'c2')
-          expect(saldoEmMedida(semAContagem, ITEM).saldo.milesimos).toBe(a.esperado.milesimos)
+          expect(saldoDerivado(semAContagem, ITEM).saldo.milesimos).toBe(a.esperado.milesimos)
         },
       ),
       { numRuns: 300 },

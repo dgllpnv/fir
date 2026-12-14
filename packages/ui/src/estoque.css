@@ -264,6 +264,11 @@ table.conferencia-de-contagem td.direita:not(.num) { white-space: nowrap; }
 }
 .rotulo-com-acao .link { min-height: 40px; }
 
+/* Os itens a mais do uso em paciente: uma linha por produto, sem card dentro de card. */
+.linha-do-uso { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 10px 0 0; display: grid; gap: 10px; min-width: 0; }
+.linha-do-uso > legend { font-size: 13px; font-weight: 600; padding: 0; }
+.linha-do-uso .link { min-height: 40px; }
+
 /* ---------- etiquetas ---------- */
 
 .escolha-de-etiquetas {

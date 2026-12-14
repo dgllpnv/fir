@@ -1,10 +1,4 @@
-import {
-  Quantidade,
-  deCompraParaMedida,
-  deMedidaParaCompra,
-  deMedidaParaUso,
-  deUsoParaMedida,
-} from './quantidade'
+import { Quantidade } from './quantidade'
 import { erro, erroDe, ok, type Result } from './resultado'
 
 /**
@@ -16,9 +10,10 @@ import { erro, erroDe, ok, type Result } from './resultado'
  *   1 unidCompra = fatorCompra × medida      (1 caixa  = 4 ampolas)
  *   1 medida     = fatorUso    × unidUso     (1 ampola = 5 mg)
  *
- * **`medida` é a unidade de estoque, e saldo é SEMPRE em `medida`.** A entrada
- * pode ser lançada em caixas, a contagem é em ampolas e a dose em mg — e os
- * três entram por uma porta só, `paraMedida`.
+ * **`medida` é a unidade de estoque: a da contagem e a da tela.** O saldo é
+ * GUARDADO na menor unidade declarada (`unidadeDoSaldo`, ADR 2026-12-13), e a
+ * tela o mostra em `medida`. A entrada pode ser lançada em caixas, a contagem
+ * em ampolas e a dose em mg, e os três entram por uma porta só, `paraSaldo`.
  *
  * Nenhum número de conversão aparece neste arquivo (regra 9). O único inteiro
  * declarado aqui é `MEDIDA_INTEIRA`, que não é fator de item nenhum: é a
@@ -46,7 +41,7 @@ export const MEDIDA_INTEIRA = 1_000n
  * nela não cadastrou conversão nenhuma.
  */
 export type ItemComUnidades = {
-  /** A unidade de estoque. Saldo, contagem e todo movimento são nela. */
+  /** A unidade de estoque: a da contagem e a da tela. O saldo é guardado em `unidadeDoSaldo`. */
   readonly medida: string
   readonly unidCompra: string | null
   /** 1 unidCompra = fatorCompra × medida, em milésimos. */
@@ -61,11 +56,6 @@ export type ItemComUnidades = {
   readonly aproveitaSobra: boolean
 }
 
-const fatores = (i: ItemComUnidades) => ({
-  compraParaMedida: i.fatorCompra ?? 0n,
-  medidaParaUso: i.fatorUso ?? 0n,
-})
-
 const unidadeNaoDeclarada = (q: Quantidade, i: ItemComUnidades) =>
   erro(
     erroDe(
@@ -79,48 +69,113 @@ const unidadeNaoDeclarada = (q: Quantidade, i: ItemComUnidades) =>
   )
 
 /**
- * Converte qualquer quantidade **declarada no cadastro** para `medida`.
+ * **A UNIDADE DO SALDO: a menor que o item declara** (ADR 2026-12-13).
  *
- * É a única porta pela qual quantidade entra no estoque — da nota (caixas), da
- * contagem (medida) ou da dose (uso). Unidade que o item não declarou é
- * **erro**, nunca uma conversão em silêncio (regra 10): o silêncio aqui é a
- * dose mil vezes maior aplicada em alguém.
+ * É a de uso quando há uma, e a de estoque quando não há. Todo valor gravado
+ * do item (movimento, contagem em andamento, diferença reconhecida) está em
+ * milésimos dela.
+ *
+ * Por que não `medida`: num frasco de 60 mg, a dose de 2,5 mg é 1/24 de
+ * frasco, e nenhum número de casas decimais representa isso exatamente. Na
+ * menor unidade a dose é sempre exata, e o frasco é que vira múltiplo dela
+ * (60 mg = 60.000 milésimos), o que nunca perde nada.
  */
-export function paraMedida(q: Quantidade, i: ItemComUnidades): Result<Quantidade> {
-  if (q.unidade === i.medida) return ok(q)
-  if (i.unidUso !== null && q.unidade === i.unidUso) {
-    return deUsoParaMedida(q, fatores(i), i.medida)
-  }
-  if (i.unidCompra !== null && q.unidade === i.unidCompra) {
-    return deCompraParaMedida(q, fatores(i), i.medida)
+export const unidadeDoSaldo = (i: ItemComUnidades): string =>
+  i.unidUso !== null && i.fatorUso !== null ? i.unidUso : i.medida
+
+/**
+ * Quantos milésimos da unidade do saldo cabem em UMA `medida`.
+ *
+ * Sem unidade de uso, é `MEDIDA_INTEIRA` (o saldo já é a medida). Com ela, é o
+ * `fatorUso` do cadastro (1 frasco = 60 mg → 60.000). É o divisor de toda
+ * exibição em `medida`, do custo por medida e da sobra (regra 15).
+ */
+export const milesimosPorMedida = (i: ItemComUnidades): bigint =>
+  i.unidUso !== null && i.fatorUso !== null ? i.fatorUso : MEDIDA_INTEIRA
+
+/**
+ * Converte qualquer quantidade **declarada no cadastro** para a UNIDADE DO
+ * SALDO, exatamente.
+ *
+ * É a única porta pela qual quantidade entra no estoque: da nota (caixas), da
+ * contagem (medida) ou da dose (uso). Toda conversão aqui é multiplicação pelos
+ * fatores do cadastro, e a que não fechar inteira é erro. Unidade que o item
+ * não declarou é **erro**, nunca uma conversão em silêncio (regra 10): o
+ * silêncio aqui é a dose mil vezes maior aplicada em alguém.
+ */
+export function paraSaldo(q: Quantidade, i: ItemComUnidades): Result<Quantidade> {
+  const destino = unidadeDoSaldo(i)
+  if (q.unidade === destino) return ok(q)
+  const porMedida = milesimosPorMedida(i)
+  if (q.unidade === i.medida) return multiplicar(q, porMedida, MEDIDA_INTEIRA, destino)
+  if (i.unidCompra !== null && i.fatorCompra !== null && q.unidade === i.unidCompra) {
+    return multiplicar(q, i.fatorCompra * porMedida, MEDIDA_INTEIRA * MEDIDA_INTEIRA, destino)
   }
   return unidadeNaoDeclarada(q, i)
 }
 
+function multiplicar(q: Quantidade, num: bigint, den: bigint, destino: string): Result<Quantidade> {
+  if (num <= 0n) return erro(erroDe('FatorInvalido', 'O fator de conversão do item é zero.'))
+  const produto = q.milesimos * num
+  if (produto % den !== 0n) {
+    return erro(
+      erroDe(
+        'ConversaoInexata',
+        `Converter ${q.formatar()} para ${destino} não dá um valor exato. ` +
+          `Confira os fatores de conversão do item.`,
+      ),
+    )
+  }
+  return ok(Quantidade.deMilesimos(produto / den, destino))
+}
+
 /**
- * O caminho de volta, **só para exibir** — a tela mostra "0,5 ampola · 2,5 mg",
- * que é a frase do MANUAL.
+ * Da unidade do saldo para `medida`, **só para exibir**: arredonda no milésimo
+ * da medida, meio para longe do zero ("57,5 mg" → "0,958 Frasco").
  *
- * Nenhuma escrita passa por aqui: o que se grava é `medida`. Um caminho de
- * escrita por esta função seria a segunda representação do mesmo saldo.
+ * Nenhuma escrita e nenhuma soma passam por aqui. Some e subtraia na unidade
+ * do saldo, e converta o resultado: converter cada parcela e somar acumularia
+ * o arredondamento, que é o defeito que esta representação existe para evitar.
  */
-export function deMedidaParaExibicao(
+export function doSaldoParaMedida(q: Quantidade, i: ItemComUnidades): Quantidade {
+  const porMedida = milesimosPorMedida(i)
+  if (porMedida === MEDIDA_INTEIRA && q.unidade === i.medida) return q
+  return Quantidade.deMilesimos(dividirMeioParaLonge(q.milesimos * MEDIDA_INTEIRA, porMedida), i.medida)
+}
+
+/**
+ * O saldo em outra unidade do cadastro, **só para exibir**: a tela mostra
+ * "0,958 Frasco · 57,5 mg", que é a frase do MANUAL.
+ *
+ * `uso` é o próprio saldo quando o item tem unidade de uso. `compra` arredonda
+ * no milésimo, como `doSaldoParaMedida`.
+ */
+export function doSaldoParaExibicao(
   q: Quantidade,
   i: ItemComUnidades,
   destino: 'uso' | 'compra',
 ): Result<Quantidade> {
   if (destino === 'uso') {
-    if (i.unidUso === null) {
-      return erro(
-        erroDe('UnidadeNaoDeclarada', 'Este item não tem unidade de uso no cadastro.'),
-      )
+    if (i.unidUso === null || i.fatorUso === null) {
+      return erro(erroDe('UnidadeNaoDeclarada', 'Este item não tem unidade de uso no cadastro.'))
     }
-    return deMedidaParaUso(q, fatores(i), i.unidUso)
+    return ok(q.unidade === i.unidUso ? q : Quantidade.deMilesimos(q.milesimos, i.unidUso))
   }
-  if (i.unidCompra === null) {
+  if (i.unidCompra === null || i.fatorCompra === null) {
     return erro(erroDe('UnidadeNaoDeclarada', 'Este item não tem unidade de compra no cadastro.'))
   }
-  return deMedidaParaCompra(q, fatores(i), i.unidCompra)
+  return ok(
+    Quantidade.deMilesimos(
+      dividirMeioParaLonge(q.milesimos * MEDIDA_INTEIRA * MEDIDA_INTEIRA, milesimosPorMedida(i) * i.fatorCompra),
+      i.unidCompra,
+    ),
+  )
+}
+
+/** `n / d` ao inteiro mais próximo, meio para longe do zero (`d > 0`). */
+function dividirMeioParaLonge(n: bigint, d: bigint): bigint {
+  const metade = d / 2n
+  return n >= 0n ? (n + metade) / d : -((-n + metade) / d)
 }
 
 /**
@@ -145,21 +200,23 @@ export type Baixa = {
 }
 
 export function baixaDoItem(dose: Quantidade, i: ItemComUnidades): Result<Baixa> {
-  const emMedida = paraMedida(dose, i)
-  if (emMedida.tipo === 'erro') return emMedida
+  const noSaldo = paraSaldo(dose, i)
+  if (noSaldo.tipo === 'erro') return noSaldo
 
-  const q = emMedida.valor
+  const q = noSaldo.valor
   if (q.milesimos <= 0n) {
     return erro(erroDe('QuantidadeInvalida', 'A quantidade precisa ser maior que zero.'))
   }
 
   const geraSobra = i.unidUso !== null && !i.aproveitaSobra
-  const resto = q.milesimos % MEDIDA_INTEIRA
+  // O frasco "acaba" num múltiplo de UMA medida, na unidade do saldo.
+  const porMedida = milesimosPorMedida(i)
+  const resto = q.milesimos % porMedida
   if (!geraSobra || resto === 0n) return ok({ consumo: q, descarte: null })
 
   return ok({
     consumo: q,
-    descarte: Quantidade.deMilesimos(MEDIDA_INTEIRA - resto, i.medida),
+    descarte: Quantidade.deMilesimos(porMedida - resto, q.unidade),
   })
 }
 
@@ -198,13 +255,13 @@ export function sinalDoTipo(tipo: TipoDeMovimento): 1 | -1 | 0 | null {
 /**
  * Um movimento, na forma mínima que o cálculo precisa.
  *
- * `milesimos` já vem **assinado e em `medida`** — é assim que a migration o
+ * `milesimos` já vem **assinado e na unidade do saldo** — é assim que a migration o
  * grava, e é o que faz o saldo ser uma soma em vez de um `switch`.
  */
 export type MovimentoDeEstoque = {
   readonly id: string
   readonly tipo: TipoDeMovimento
-  /** Assinado, em milésimos de `medida`. */
+  /** Assinado, em milésimos da unidade do saldo (`unidadeDoSaldo`). */
   readonly milesimos: bigint
   /** Dia civil no fuso da clínica, `aaaa-mm-dd`. */
   readonly dia: string
@@ -329,8 +386,9 @@ export type SaldoDoItem = {
  * sem entrada. Mostrar zero esconde o incidente exatamente onde ele seria
  * visto.
  */
-export function saldoEmMedida(
+export function saldoDerivado(
   movs: readonly MovimentoDeEstoque[],
+  /** A unidade do saldo do item (`unidadeDoSaldo`): só rotula, não converte. */
   medida: string,
 ): SaldoDoItem {
   const { contagem, depois } = desdeAUltimaContagem(movs)

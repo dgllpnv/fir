@@ -17,6 +17,7 @@ import {
   Dinheiro,
   ehSaidaDeEstoque,
   janela,
+  milesimosPorMedida,
   MOTIVO_SOBRA_DE_FRASCO,
   NumeroDoKpi,
   Quantidade,
@@ -24,6 +25,7 @@ import {
   saidasDoPeriodoDaAnalise,
   somarMeses,
   TIPOS,
+  unidadeDoSaldo,
   valorNaTela,
   type MovimentoDeEstoque,
 } from '@fir/domain'
@@ -32,7 +34,7 @@ import type pg from 'pg'
 import type { z } from 'zod'
 import type { ClinicaId } from '../banco/clinica-id'
 import { itensDaAnalise } from '../estoque/analise.service'
-import { movimentosDosItens, quantidadeNaSaida } from '../estoque/movimentos.repositorio'
+import { movimentoParaSaida, movimentosDosItens, quantidadeNaSaida, unidadesDe } from '../estoque/movimentos.repositorio'
 import { diasQueContamNasTelas } from '../financeiro/faturamento-conferido'
 import { partesDosRecebidosDaJanela } from '../financeiro/visao-do-mes.service'
 import { comprasDosPacientes } from '../pacientes/pacientes.service'
@@ -329,10 +331,13 @@ export async function saidasDeEstoque(
   // Total pelo value object, linha a linha: quem soma a coluna chega ao total.
   let custoTotal = Dinheiro.zero()
   const custos = escolhidos.map(({ item, mov }) => {
-    const q = Quantidade.deMilesimos(-mov.milesimos, item.medida)
-    const custo = custoDaQuantidade(q, Dinheiro.deCentavos(BigInt(item.custo ?? '0')))
+    // Gravado na unidade do saldo: o custo divide pelo que cabe numa medida, e
+    // a coluna mostra em `medida` com a dose ao lado (ADR 2026-12-13).
+    const unidades = unidadesDe(item)
+    const noSaldo = Quantidade.deMilesimos(-mov.milesimos, unidadeDoSaldo(unidades))
+    const custo = custoDaQuantidade(noSaldo, Dinheiro.deCentavos(BigInt(item.custo ?? '0')), milesimosPorMedida(unidades))
     custoTotal = custoTotal.mais(custo)
-    return { q, custo }
+    return { q: movimentoParaSaida(-mov.milesimos, item), custo }
   })
 
   const { linhas, truncado } = cortar(escolhidos, ctx.limite)
@@ -378,7 +383,7 @@ export async function saidasDeEstoque(
       data: mov.dia,
       item: item.nome,
       lote: mov.lote,
-      quantidadeEmEstoque: quantidadeNaSaida(custos[i]!.q),
+      quantidadeEmEstoque: custos[i]!.q,
       unidade: item.medida,
       motivo,
       registradoPor: d?.registrado_por ?? null,

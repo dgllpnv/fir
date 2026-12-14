@@ -447,11 +447,12 @@ describe('movEstoque — a conversão, o sinal e a sobra', () => {
       custo: '45000',
     })
     expect(r.status).toBe(201)
-    // 2 caixas × 4 ampolas = 8 ampolas. Nunca "2".
+    // 2 caixas × 4 ampolas = 8 ampolas. Nunca "2". Com a dose ao lado: o item
+    // tem unidade de uso, e o saldo é gravado nela (ADR 2026-12-13).
     expect(r.body.movimentos[0].quantidade).toEqual({
       milesimos: '8000',
       unidade: 'ampola',
-      texto: '8 ampola',
+      texto: '8 ampola · 40 mg',
     })
     expect(await saldoDe(gestora, frasco)).toBe('8000')
   })
@@ -725,8 +726,167 @@ describe('movEstoque — a conversão, o sinal e a sobra', () => {
     expect(t.rows).toHaveLength(1)
     // A trilha grava o jsonb da linha, e `bigint` vira NÚMERO no jsonb do
     // Postgres — não texto. Nenhuma conta é feita sobre ele: a trilha é para
-    // LER, e `1000` aqui é o que a coluna tinha.
-    expect(t.rows[0]!.para['milesimos']).toBe(1000)
+    // LER, e é o que a coluna tinha: 1 ampola gravada em mg, a unidade do
+    // saldo (1 ampola = 5 mg = 5.000 milésimos; ADR 2026-12-13).
+    expect(t.rows[0]!.para['milesimos']).toBe(5000)
+  })
+})
+
+/**
+ * **O CASO DO VÍDEO (ADR 2026-12-13).** Tirzepatida contada em Frasco e
+ * aplicada em mg, 1 Frasco = 60 mg. Antes, o saldo era gravado em milésimos de
+ * Frasco (0,06 mg por passo) e 2,5 mg era recusado como "não dá um valor
+ * exato". Agora o saldo é gravado em mg, e toda dose de até três casas fecha.
+ */
+describe('saldo na menor unidade do item — a dose fracionada do frasco', () => {
+  const TIRZEPATIDA = {
+    nome: 'Tirzepatida 60 mg',
+    medida: 'Frasco',
+    uso: { tem: true, unidade: 'mg', fator: '60000' },
+    aproveitaSobra: true,
+  }
+
+  it('2,5 mg de um frasco de 60 mg é aceito, exato, e 24 doses dão um frasco inteiro', async () => {
+    const frasco = (
+      await criarItem(gestora, { ...TIRZEPATIDA, inicial: { quantidade: '2000', lote: null } }).expect(201)
+    ).body.id as string
+
+    const r = await mover(enfermagem, {
+      itemId: frasco, tipo: 'consumo', quantidade: '2500', unidade: 'mg', dia: HOJE_NA_CLINICA, pacienteId,
+    })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    expect(r.body.movimentos[0].quantidade).toEqual({
+      milesimos: '-42',
+      unidade: 'Frasco',
+      texto: '-0,042 Frasco · -2,5 mg',
+    })
+    // Gravado em mg, sem arredondamento nenhum.
+    const g = await migrate.query<{ milesimos: string }>(
+      `SELECT milesimos::text AS milesimos FROM movimentos_de_estoque WHERE item_id = $1 AND tipo = 'consumo'`,
+      [frasco],
+    )
+    expect(g.rows.map((x) => x.milesimos)).toEqual(['-2500'])
+
+    for (let i = 1; i < 24; i++) {
+      await mover(enfermagem, {
+        itemId: frasco, tipo: 'consumo', quantidade: '2500', unidade: 'mg', dia: HOJE_NA_CLINICA, pacienteId,
+      }).expect(201)
+    }
+    // 24 × 2,5 mg = 60 mg = exatamente um frasco. Com o arredondamento do
+    // protótipo (0,042 por dose), seriam 1,008 frasco, e a Análise acusaria
+    // uma falta que não existiu.
+    const l = await listarItens(gestora).expect(200)
+    const item = (l.body.itens as { id: string; saldoEmEstoque: { milesimos: string }; saldoEmUso: { texto: string } }[])
+      .find((x) => x.id === frasco)!
+    expect(item.saldoEmEstoque.milesimos).toBe('1000')
+    expect(item.saldoEmUso.texto).toBe('60 mg')
+  })
+
+  it('unidade de estoque, unidade de uso e fator de uso não mudam depois do primeiro movimento', async () => {
+    const comMovimento = (
+      await criarItem(gestora, { ...TIRZEPATIDA, nome: 'Com movimento', inicial: { quantidade: '1000', lote: null } })
+        .expect(201)
+    ).body.id as string
+
+    const fator = await editarItem(gestora, comMovimento, { uso: { tem: true, unidade: 'mg', fator: '30000' } })
+    expect(fator.status).toBe(422)
+    expect(fator.body.message).toMatch(/já tem movimentos/)
+    await editarItem(gestora, comMovimento, { medida: 'Ampola' }).expect(422)
+    await editarItem(gestora, comMovimento, { uso: { tem: false } }).expect(422)
+    // O resto do cadastro continua livre.
+    await editarItem(gestora, comMovimento, { nome: 'Com movimento renomeado' }).expect(200)
+
+    // Sem movimento, o cadastro errado ainda se corrige.
+    const semMovimento = (await criarItem(gestora, { ...TIRZEPATIDA, nome: 'Sem movimento' }).expect(201)).body
+      .id as string
+    await editarItem(gestora, semMovimento, { uso: { tem: true, unidade: 'mg', fator: '30000' } }).expect(200)
+  })
+
+  it('o BANCO recusa a mudança de unidade em item com movimento, mesmo para o dono da tabela', async () => {
+    const id = (
+      await criarItem(gestora, { ...TIRZEPATIDA, nome: 'Trava no banco', inicial: { quantidade: '1000', lote: null } })
+        .expect(201)
+    ).body.id as string
+    await expect(
+      migrate.query(`UPDATE itens_de_estoque SET fator_uso = 30000 WHERE id = $1`, [id]),
+    ).rejects.toThrow(/tem movimentos/)
+    await expect(
+      migrate.query(`UPDATE itens_de_estoque SET medida = 'Ampola' WHERE id = $1`, [id]),
+    ).rejects.toThrow(/tem movimentos/)
+  })
+})
+
+describe('uso em paciente com vários itens — uma transação, um movimento por linha', () => {
+  const usar = (sessao: string[], corpo: Record<string, unknown>) =>
+    srv().post('/v1/estoque/movimentos/uso').set('Cookie', sessao).send(corpo)
+
+  const criar = async (corpo: Record<string, unknown>) =>
+    (await criarItem(gestora, { ...corpo, inicial: { quantidade: '5000', lote: null } }).expect(201)).body.id as string
+
+  const movimentosDe = async (ids: string[]) =>
+    (
+      await migrate.query<{ item_id: string; tipo: string; milesimos: string; paciente_id: string | null; obs: string }>(
+        `SELECT item_id, tipo, milesimos::text AS milesimos, paciente_id, obs FROM movimentos_de_estoque
+          WHERE item_id = ANY($1::uuid[]) AND tipo <> 'contagem' ORDER BY sequencia`,
+        [ids],
+      )
+    ).rows
+
+  it('paciente e data uma vez, cada item com sua quantidade e unidade', async () => {
+    const tirze = await criar({
+      nome: 'Uso Tirzepatida', medida: 'Frasco', uso: { tem: true, unidade: 'mg', fator: '60000' }, aproveitaSobra: true,
+    })
+    const seringa = await criar({ nome: 'Uso Seringa', medida: 'un.' })
+
+    const r = await usar(enfermagem, {
+      dia: HOJE_NA_CLINICA,
+      pacienteId,
+      obs: 'Aplicação semanal',
+      itens: [
+        { itemId: tirze, quantidade: '2500', unidade: 'mg' },
+        { itemId: seringa, quantidade: '1000', unidade: 'un.' },
+      ],
+    })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    expect((r.body.movimentos as { itemId: string }[]).map((m) => m.itemId)).toEqual([tirze, seringa])
+
+    const ms = await movimentosDe([tirze, seringa])
+    expect(ms).toEqual([
+      { item_id: tirze, tipo: 'consumo', milesimos: '-2500', paciente_id: pacienteId, obs: 'Aplicação semanal' },
+      { item_id: seringa, tipo: 'consumo', milesimos: '-1000', paciente_id: pacienteId, obs: 'Aplicação semanal' },
+    ])
+  })
+
+  it('uma linha recusada não grava NENHUMA, e o erro diz qual item', async () => {
+    const tirze = await criar({
+      nome: 'Atomico Tirzepatida', medida: 'Frasco', uso: { tem: true, unidade: 'mg', fator: '60000' }, aproveitaSobra: true,
+    })
+    const seringa = await criar({ nome: 'Atomico Seringa', medida: 'un.' })
+
+    const r = await usar(enfermagem, {
+      dia: HOJE_NA_CLINICA,
+      pacienteId,
+      itens: [
+        { itemId: tirze, quantidade: '2500', unidade: 'mg' },
+        // A seringa não declara mg: a segunda linha é 422.
+        { itemId: seringa, quantidade: '1000', unidade: 'mg' },
+      ],
+    })
+    expect(r.status).toBe(422)
+    expect(r.body.message).toMatch(/^Atomico Seringa: /)
+    // A primeira linha NÃO ficou: metade do atendimento seria a ficha mentindo.
+    expect(await movimentosDe([tirze, seringa])).toEqual([])
+  })
+
+  it('corpo sem item, com campo de outro tipo ou com data futura é recusado', async () => {
+    const seringa = await criar({ nome: 'Corpo Seringa', medida: 'un.' })
+    const linha = { itemId: seringa, quantidade: '1000', unidade: 'un.' }
+    await usar(enfermagem, { dia: HOJE_NA_CLINICA, pacienteId, itens: [] }).expect(400)
+    await usar(enfermagem, { dia: HOJE_NA_CLINICA, itens: [linha] }).expect(400)
+    await usar(enfermagem, { dia: HOJE_NA_CLINICA, pacienteId, itens: [{ ...linha, custo: '100' }] }).expect(400)
+    await usar(enfermagem, { dia: HOJE_NA_CLINICA, pacienteId, motivo: 'x', itens: [linha] }).expect(400)
+    await usar(enfermagem, { dia: '2999-01-01', pacienteId, itens: [linha] }).expect(422)
+    expect(await movimentosDe([seringa])).toEqual([])
   })
 })
 

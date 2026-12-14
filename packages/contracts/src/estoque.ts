@@ -511,6 +511,40 @@ export const RegistrarMovimento = z.discriminatedUnion('tipo', [
 ])
 export type RegistrarMovimento = z.infer<typeof RegistrarMovimento>
 
+/** O teto de linhas de um uso em paciente: um atendimento, não uma planilha. */
+export const MAXIMO_DE_ITENS_NO_USO = 20
+
+/**
+ * **Uso em paciente com vários itens** (ADR 2026-12-13): a paciente, o dia e a
+ * observação UMA vez, e uma linha por item aplicado. Cada linha vira o mesmo
+ * `consumo` de `RegistrarMovimento`, e todas são gravadas numa transação só.
+ *
+ * Só o uso em paciente tem esta forma. Descarte, uso interno e ajuste
+ * continuam um item por vez: cada um tem o seu motivo.
+ */
+export const RegistrarUsoEmPaciente = z
+  .object({
+    dia: DiaCivil,
+    pacienteId: Uuid,
+    procedimentoId: Uuid.nullish(),
+    aplicadoPorId: Uuid.nullish(),
+    obs: z.string().trim().max(120).default(''),
+    itens: z
+      .array(
+        z
+          .object({
+            itemId: Uuid,
+            ...QuantidadeComUnidade.shape,
+            lote: DiaCivil.nullish(),
+          })
+          .strict(),
+      )
+      .min(1, 'Inclua pelo menos um item.')
+      .max(MAXIMO_DE_ITENS_NO_USO, `No máximo ${MAXIMO_DE_ITENS_NO_USO} itens por registro.`),
+  })
+  .strict()
+export type RegistrarUsoEmPaciente = z.infer<typeof RegistrarUsoEmPaciente>
+
 export const MovimentoNaLista = z.object({
   id: Uuid,
   itemId: Uuid,

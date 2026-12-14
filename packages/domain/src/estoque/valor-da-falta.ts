@@ -16,8 +16,9 @@ import type { Quantidade } from '../quantidade'
  * ────────────────────────────────────────────────────────────────────────────
  * A REGRA DE ARREDONDAMENTO: MEIO-PARA-CIMA, POR ITEM; O TOTAL É A SOMA DOS ITENS
  *
- * `falta` está em milésimos da medida e `custo` em centavos por UMA medida;
- * o produto está em milésimos de centavo, e precisa virar centavo inteiro.
+ * `falta` está em milésimos da unidade do saldo e `custo` em centavos por UMA
+ * medida. O divisor é `porMedida`, os milésimos do saldo que cabem numa medida
+ * (`milesimosPorMedida`; 1000 quando o saldo já é a medida, ADR 2026-12-13).
  *
  *  - **Por item, meio-para-cima** (0,5 centavo vira 1). A divisão inteira que
  *    havia antes TRUNCAVA, e truncar uma perda é sempre a favor de esconder:
@@ -36,9 +37,13 @@ import type { Quantidade } from '../quantidade'
  * A sobra continua relatada como quantidade (regra 13), não como dinheiro.
  * ────────────────────────────────────────────────────────────────────────────
  */
-export function valorDaFalta(diferenca: Quantidade, custoPorMedida: Dinheiro): Dinheiro {
+export function valorDaFalta(
+  diferenca: Quantidade,
+  custoPorMedida: Dinheiro,
+  porMedida: bigint = MEDIDA_INTEIRA,
+): Dinheiro {
   const falta = diferenca.milesimos < 0n ? -diferenca.milesimos : 0n
-  return Dinheiro.deCentavos(dividirMeioParaCima(falta * custoPorMedida.centavos, MEDIDA_INTEIRA))
+  return Dinheiro.deCentavos(dividirMeioParaCima(falta * custoPorMedida.centavos, porMedida))
 }
 
 /**
@@ -51,16 +56,24 @@ export function valorDaFalta(diferenca: Quantidade, custoPorMedida: Dinheiro): D
  * ela desfaz — `custo(q) + custo(−q) = 0`, porque o arredondamento é simétrico.
  * O total do relatório é a soma das linhas, como a coluna da Análise.
  */
-export function custoDaQuantidade(quantidade: Quantidade, custoPorMedida: Dinheiro): Dinheiro {
-  return Dinheiro.deCentavos(dividirMeioParaCima(quantidade.milesimos * custoPorMedida.centavos, MEDIDA_INTEIRA))
+export function custoDaQuantidade(
+  quantidade: Quantidade,
+  custoPorMedida: Dinheiro,
+  porMedida: bigint = MEDIDA_INTEIRA,
+): Dinheiro {
+  return Dinheiro.deCentavos(dividirMeioParaCima(quantidade.milesimos * custoPorMedida.centavos, porMedida))
 }
 
 /** O total da falta: a soma, pelo value object, dos valores por item. */
 export function valorTotalDaFalta(
-  linhas: readonly { readonly diferenca: Quantidade; readonly custoPorMedida: Dinheiro }[],
+  linhas: readonly {
+    readonly diferenca: Quantidade
+    readonly custoPorMedida: Dinheiro
+    readonly porMedida?: bigint
+  }[],
 ): Dinheiro {
   return linhas.reduce(
-    (total, l) => total.mais(valorDaFalta(l.diferenca, l.custoPorMedida)),
+    (total, l) => total.mais(valorDaFalta(l.diferenca, l.custoPorMedida, l.porMedida)),
     Dinheiro.zero(),
   )
 }

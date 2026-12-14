@@ -16,7 +16,9 @@ import {
   analiseDaContagem,
   curvaABC,
   ehAltoValor,
-  saldoEmMedida,
+  milesimosPorMedida,
+  saldoDerivado,
+  unidadeDoSaldo,
   somarDias,
   somarMeses,
   valorDaFalta as valorDaFaltaNoItem,
@@ -34,7 +36,15 @@ import { BancoService } from '../banco/banco.service'
 import type { ClinicaId } from '../banco/clinica-id'
 import { RELOGIO, type Relogio } from '../comum/relogio'
 import { diaDaClinica } from './dia-da-clinica'
-import { gravarMovimento, movimentosDosItens, quantidadeNaSaida } from './movimentos.repositorio'
+import {
+  daMedidaParaSaldo,
+  gravarMovimento,
+  movimentosDosItens,
+  naMedida,
+  naMedidaParaSaida,
+  quantidadeNaSaida,
+  unidadesDe,
+} from './movimentos.repositorio'
 
 /**
  * **`criarContagem` e `salvarContagem`** — a contagem ÀS CEGAS.
@@ -138,6 +148,8 @@ type LinhaDeItemDaLista = {
   nome: string
   categoria: string
   medida: string
+  unid_uso: string | null
+  fator_uso: string | null
   controla_validade: boolean
   minimo: string | null
   custo: string | null
@@ -147,7 +159,8 @@ type LinhaDeItemDaLista = {
 }
 
 const SELECT_ITENS_DA_LISTA = `
-  SELECT ic.item_id, i.nome, i.categoria, i.medida, i.controla_validade,
+  SELECT ic.item_id, i.nome, i.categoria, i.medida, i.unid_uso, i.fator_uso::text AS fator_uso,
+         i.controla_validade,
          i.minimo::text AS minimo, i.custo::text AS custo,
          i.responsavel_id, i.local_id, l.nome AS local
     FROM itens_da_contagem ic
@@ -392,10 +405,12 @@ export class ContagensService {
     const r = await c.query<{
       id: string
       medida: string
+      unid_uso: string | null
+      fator_uso: string | null
       custo: string | null
       alto_valor: string
     }>(
-      `SELECT i.id, i.medida, i.custo::text AS custo, i.alto_valor
+      `SELECT i.id, i.medida, i.unid_uso, i.fator_uso::text AS fator_uso, i.custo::text AS custo, i.alto_valor
          FROM itens_de_estoque i
         WHERE ${condicoes.join(' AND ')}
         ORDER BY i.nome`,
@@ -416,19 +431,20 @@ export class ContagensService {
       // um `NOT EXISTS` em SQL: a pergunta "houve contagem?" tem de ser a
       // mesma que o saldo responde.
       return r.rows
-        .filter((x) => saldoEmMedida(movs.get(x.id) ?? [], x.medida).semContagem)
+        .filter((x) => saldoDerivado(movs.get(x.id) ?? [], x.medida).semContagem)
         .map((x) => x.id)
     }
 
     const abc = curvaABC(
       r.rows.map((x) => ({
         id: x.id,
-        // saldo (milésimos de medida) × custo (centavos por medida). A escala é
-        // relativa e a comparação é entre itens, então não há dinheiro saindo
-        // daqui — só a ordem.
+        // saldo EM MEDIDA × custo (centavos por medida). A escala é relativa e
+        // a comparação é entre itens, então não há dinheiro saindo daqui, só a
+        // ordem. Em medida, e não na unidade do saldo: em mg, o frasco de
+        // 60 mg pesaria 60 vezes mais que o vizinho (ADR 2026-12-13).
         valor:
-          saldoEmMedida(movs.get(x.id) ?? [], x.medida).saldo.milesimos *
-          BigInt(x.custo ?? '0'),
+          naMedida(saldoDerivado(movs.get(x.id) ?? [], unidadeDoSaldo(unidadesDe(x))).saldo.milesimos, x)
+            .milesimos * BigInt(x.custo ?? '0'),
       })),
     )
     return r.rows
@@ -480,8 +496,9 @@ export class ContagensService {
           clinicaId: ctx.clinicaId,
           itemId: item.item_id,
           tipo: 'contagem',
-          // Já em `medida`: é a prateleira que se conta.
-          milesimos: l.milesimos,
+          // Contada em `medida` (é a prateleira que se conta), gravada na
+          // unidade do saldo (ADR 2026-12-13).
+          milesimos: daMedidaParaSaldo(l.milesimos, item),
           dia: hoje,
           lote: l.lote,
           contagemId: atual.id,
@@ -688,8 +705,9 @@ export class ContagensService {
     let valorDaFalta = Dinheiro.zero()
     let itensComFalta = 0
     const saida = itens.map((i): ItemDaContagemConcluida => {
-      const a = analiseDaContagem(movs.get(i.item_id) ?? [], id, i.medida)
-      const q = (m: bigint) => quantidadeNaSaida(emMedida(m, i.medida))
+      // A conta na unidade do saldo; a tela em `medida` (ADR 2026-12-13).
+      const a = analiseDaContagem(movs.get(i.item_id) ?? [], id, unidadeDoSaldo(unidadesDe(i)))
+      const q = (m: bigint) => naMedidaParaSaida(m, i)
       if (a === null) {
         return {
           itemId: i.item_id,
@@ -718,7 +736,11 @@ export class ContagensService {
       if (a.temEsperado && a.diferenca.milesimos < 0n) {
         itensComFalta++
         valorDaFalta = valorDaFalta.mais(
-          valorDaFaltaNoItem(a.diferenca, Dinheiro.deCentavos(BigInt(i.custo ?? '0'))),
+          valorDaFaltaNoItem(
+            a.diferenca,
+            Dinheiro.deCentavos(BigInt(i.custo ?? '0')),
+            milesimosPorMedida(unidadesDe(i)),
+          ),
         )
       }
       return {
@@ -737,7 +759,10 @@ export class ContagensService {
         esperadoEmEstoque: a.temEsperado ? q(a.esperado.milesimos) : null,
         contadoEmEstoque: q(a.contado.milesimos),
         diferencaEmEstoque: a.temEsperado ? q(a.diferenca.milesimos) : null,
-        abaixoDoMinimo: i.minimo !== null && a.contado.milesimos < BigInt(i.minimo),
+        // O mínimo é cadastro, em `medida`: comparado sem arredondar o contado.
+        abaixoDoMinimo:
+          i.minimo !== null &&
+          a.contado.milesimos * 1000n < BigInt(i.minimo) * milesimosPorMedida(unidadesDe(i)),
         // "Estoque atualizado para o contado": o saldo que o sistema tinha
         // (o esperado) → o novo (o contado). Só nesta ramificação, a da contagem
         // CONCLUÍDA: na aberta nem se chama `analiseDaContagem` (regra 14).

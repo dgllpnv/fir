@@ -17,7 +17,9 @@ import {
   type MedidaDaMeta,
   NumeroDoKpi,
   recontatoEmAteDoisDias,
-  saldoEmMedida,
+  milesimosPorMedida,
+  saldoDerivado,
+  unidadeDoSaldo,
   somarDias,
   somarMeses,
   TIPOS_QUE_ATENDEM,
@@ -33,7 +35,7 @@ import type { ClinicaId } from '../banco/clinica-id'
 import { CampanhasService } from '../campanhas/campanhas.service'
 import { analiseNaConexao } from '../estoque/analise.service'
 import { historicosDaJanela as cartoesDaJanela } from '../jornada/historicos-da-janela'
-import { movimentosDosItens } from '../estoque/movimentos.repositorio'
+import { movimentosDosItens, unidadesDe } from '../estoque/movimentos.repositorio'
 import {
   caixasDoPeriodo,
   conferenciaDesde,
@@ -413,12 +415,18 @@ async function rotinasDoPeriodo(
 
 /**
  * Itens ativos com saldo abaixo do mínimo no INSTANTE (I-6): o saldo é
- * derivado dos movimentos com `em < instante` por `saldoEmMedida`, a mesma
+ * derivado dos movimentos com `em < instante` por `saldoDerivado`, a mesma
  * função da lista de itens (`abaixoDoMinimo`). `instante = null` é agora.
  */
 export async function contarAbaixoDoMinimo(c: pg.PoolClient, clinicaId: ClinicaId, instante: Date | null): Promise<number> {
-  const r = await c.query<{ id: string; medida: string; minimo: string }>(
-    `SELECT id, medida, minimo::text AS minimo FROM itens_de_estoque
+  const r = await c.query<{
+    id: string
+    medida: string
+    unid_uso: string | null
+    fator_uso: string | null
+    minimo: string
+  }>(
+    `SELECT id, medida, unid_uso, fator_uso::text AS fator_uso, minimo::text AS minimo FROM itens_de_estoque
       WHERE clinica_id = $1 AND excluido_em IS NULL AND ativo AND minimo IS NOT NULL`,
     [clinicaId],
   )
@@ -426,9 +434,11 @@ export async function contarAbaixoDoMinimo(c: pg.PoolClient, clinicaId: ClinicaI
   let n = 0
   for (const l of r.rows) {
     const ate = (movs.get(l.id) ?? []).filter((m) => instante === null || new Date(m.em) < instante)
-    // `medida` vem do cadastro (regra 9); o tipo do domínio é o da coluna.
-    const { saldo } = saldoEmMedida(ate, l.medida as Parameters<typeof saldoEmMedida>[1])
-    if (saldo.milesimos < BigInt(l.minimo)) n++
+    // Somado na unidade do saldo; o mínimo é cadastro, em `medida`. A
+    // comparação é exata, a mesma de `abaixoDoMinimo` (ADR 2026-12-13).
+    const item = unidadesDe(l)
+    const { saldo } = saldoDerivado(ate, unidadeDoSaldo(item))
+    if (saldo.milesimos * 1000n < BigInt(l.minimo) * milesimosPorMedida(item)) n++
   }
   return n
 }

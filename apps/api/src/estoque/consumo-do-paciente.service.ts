@@ -3,13 +3,13 @@ import {
   type LinhaDeConsumo,
   type RespostaDoConsumo,
 } from '@fir/contracts'
-import { Quantidade, deMedidaParaExibicao, ehOk, podeEditar } from '@fir/domain'
+import { Quantidade, doSaldoParaExibicao, ehOk, podeEditar, unidadeDoSaldo } from '@fir/domain'
 import { Inject, Injectable, NotFoundException } from '@nestjs/common'
 import type { Ator } from '../banco/ator'
 import { BancoService } from '../banco/banco.service'
 import type { ClinicaId } from '../banco/clinica-id'
 import type { LeitorDaRequisicao } from '../tarefas/leitura'
-import { quantidadeNaSaida } from './movimentos.repositorio'
+import { movimentoParaSaida, naMedida, quantidadeNaSaida, unidadesDe } from './movimentos.repositorio'
 
 type Linha = {
   id: string
@@ -96,22 +96,15 @@ export class ConsumoDoPacienteService {
         const bruto = BigInt(l.milesimos)
         // A saída é sempre em módulo: o sinal é do movimento, e o que a tela
         // mostra é "quanto", com a marca de estorno ao lado.
-        const q = Quantidade.deMilesimos(bruto < 0n ? -bruto : bruto, l.medida)
+        // Gravado na unidade do saldo; a tela mostra em `medida` e a dose em
+        // uso, que aqui é o próprio valor gravado (ADR 2026-12-13).
+        const modulo = bruto < 0n ? -bruto : bruto
+        const item = unidadesDe(l)
+        const q = naMedida(modulo, l)
         const emUso =
           l.unid_uso === null
             ? null
-            : deMedidaParaExibicao(
-                q,
-                {
-                  medida: l.medida,
-                  unidCompra: l.unid_compra,
-                  fatorCompra: l.fator_compra === null ? null : BigInt(l.fator_compra),
-                  unidUso: l.unid_uso,
-                  fatorUso: l.fator_uso === null ? null : BigInt(l.fator_uso),
-                  aproveitaSobra: l.aproveita_sobra,
-                },
-                'uso',
-              )
+            : doSaldoParaExibicao(Quantidade.deMilesimos(modulo, unidadeDoSaldo(item)), item, 'uso')
         const veTarefa =
           l.tarefa_id !== null &&
           l.t_status !== null &&
@@ -145,20 +138,27 @@ export class ConsumoDoPacienteService {
 
       // O LÍQUIDO: consumo (negativo) + estorno (positivo) = −soma. Sobre o
       // histórico inteiro, no servidor, para a tela não somar errado.
-      const liq = await c.query<{ item_nome: string; medida: string; soma: string }>(
-        `SELECT i.nome AS item_nome, i.medida, sum(m.milesimos)::text AS soma
+      const liq = await c.query<{
+        item_nome: string
+        medida: string
+        unid_uso: string | null
+        fator_uso: string | null
+        soma: string
+      }>(
+        `SELECT i.nome AS item_nome, i.medida, i.unid_uso, i.fator_uso::text AS fator_uso,
+                sum(m.milesimos)::text AS soma
            FROM movimentos_de_estoque m
            JOIN itens_de_estoque i ON i.id = m.item_id
           WHERE (m.paciente_id = $1 AND m.compensa_id IS NULL AND m.tipo = 'consumo')
              OR m.compensa_id IN (SELECT o.id FROM movimentos_de_estoque o
                                    WHERE o.paciente_id = $1 AND o.compensa_id IS NULL)
-          GROUP BY i.id, i.nome, i.medida
+          GROUP BY i.id, i.nome, i.medida, i.unid_uso, i.fator_uso
           ORDER BY i.nome`,
         [pacienteId],
       )
       const liquidoPorItem = liq.rows.map((x) => ({
         item: x.item_nome,
-        quantidade: quantidadeNaSaida(Quantidade.deMilesimos(-BigInt(x.soma), x.medida)),
+        quantidade: movimentoParaSaida(-BigInt(x.soma), x),
       }))
 
       return { itens, liquidoPorItem, pagina, limite: LIMITE_DO_CONSUMO, temMais }

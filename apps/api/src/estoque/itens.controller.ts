@@ -17,6 +17,7 @@ import {
   type NotaLida,
   RegistrarEntradaPelaNota,
   RegistrarMovimento,
+  RegistrarUsoEmPaciente,
   type ResultadoDaContagem,
   type ResultadoDaEntradaPelaNota,
   type ResultadoDaImportacaoDeItens,
@@ -402,6 +403,26 @@ export class ItensController {
     }
 
     return this.movimentos.registrar(
+      { clinicaId: c.clinicaId, ator: c.ator, fuso: c.clinicaFuso },
+      dados.data,
+    )
+  }
+
+  /**
+   * Uso em paciente com vários itens (ADR 2026-12-13). Mesma permissão do
+   * `consumo` avulso, que é um uso em paciente de um item só: `estoque`, da
+   * classe. Sem custo e sem ajuste no corpo, não há campo que peça mais.
+   */
+  @Post('movimentos/uso')
+  @HttpCode(HttpStatus.CREATED)
+  async registrarUso(
+    @Body() corpo: unknown,
+    @Req() req: RequisicaoComContexto,
+  ): Promise<ListaDeMovimentos> {
+    const dados = RegistrarUsoEmPaciente.safeParse(corpo)
+    if (!dados.success) throw new BadRequestException(primeiroErro(dados.error))
+    const c = req.contexto!
+    return this.movimentos.registrarUso(
       { clinicaId: c.clinicaId, ator: c.ator, fuso: c.clinicaFuso },
       dados.data,
     )

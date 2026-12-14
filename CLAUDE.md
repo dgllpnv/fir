@@ -49,7 +49,7 @@ Violar qualquer uma destas é motivo para reprovar o código, mesmo que os teste
 Quantidade de estoque é **tão monetária quanto dinheiro**: vira custo, vira perda não explicada e vira dose aplicada em paciente. As regras têm o mesmo peso.
 
 8. **Nunca ponto flutuante para quantidade.** Inteiro na menor unidade indivisível declarada do item. O legado faz `Math.round(x * 1000) / 1000`; não atravessa.
-9. **As conversões vivem no cadastro do item, não no código.** `1 unidCompra = fatorCompra × medida` e `1 medida = fatorUso × unidUso`. Um número de conversão dentro de uma função é defeito mesmo quando o resultado está certo hoje. **Saldo é sempre em `medida`.**
+9. **As conversões vivem no cadastro do item, não no código.** `1 unidCompra = fatorCompra × medida` e `1 medida = fatorUso × unidUso`. Um número de conversão dentro de uma função é defeito mesmo quando o resultado está certo hoje. **O saldo é gravado na unidade do saldo** (`unidUso` quando o item declara, senão `medida`; ADR 2026-12-13) **e mostrado em `medida`.**
 10. **Somar quantidades de itens diferentes, ou de unidades diferentes sem conversão declarada, lança erro** — não converte em silêncio.
 11. **Saldo de estoque é derivado**: última `Contagem` + entradas − saídas ± ajustes. Nunca um campo.
 12. **Movimento de estoque é append-only.** Desfazer uma baixa é um movimento compensatório ligado à origem (`tarefaId`), nunca um `DELETE`. Reabrir uma sessão restaura exatamente o que foi baixado — mesma quantidade, mesmo lote.

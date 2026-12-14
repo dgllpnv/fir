@@ -1,16 +1,7 @@
-import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import {
-  deCompraParaMedida,
-  deMedidaParaUso,
-  deUsoParaMedida,
-  Quantidade,
-  type Fatores,
-} from './quantidade'
+import { Quantidade } from './quantidade'
 import { ehErro, exigir } from './resultado'
 
-// 1 caixa = 4 ampolas · 1 ampola = 5 mg
-const AMPOLA: Fatores = { compraParaMedida: 4000n, medidaParaUso: 5000n }
 const q = (s: string, u = 'ampola') => exigir(Quantidade.deTexto(s, u))
 
 describe('Quantidade — leitura', () => {
@@ -42,44 +33,5 @@ describe('Quantidade — aritmética', () => {
     const r = q('1', 'ampola').mais(q('1', 'mg'))
     expect(ehErro(r)).toBe(true)
     if (ehErro(r)) expect(r.erro.codigo).toBe('UnidadesIncompativeis')
-  })
-})
-
-describe('Quantidade — conversão', () => {
-  it('1 caixa vira 4 ampolas', () => {
-    expect(exigir(deCompraParaMedida(q('1', 'caixa'), AMPOLA, 'ampola')).milesimos).toBe(4000n)
-  })
-
-  it('1 ampola vira 5 mg', () => {
-    expect(exigir(deMedidaParaUso(q('1'), AMPOLA, 'mg')).milesimos).toBe(5000n)
-  })
-
-  it('2,5 mg vira meia ampola', () => {
-    expect(exigir(deUsoParaMedida(q('2,5', 'mg'), AMPOLA, 'ampola')).milesimos).toBe(500n)
-  })
-
-  it('conversão inexata é recusada, não arredondada', () => {
-    // 1 mg com 1 ampola = 3 mg: 1/3 de ampola não é representável em milésimos.
-    const tres: Fatores = { compraParaMedida: 1000n, medidaParaUso: 3000n }
-    const r = deUsoParaMedida(q('1', 'mg'), tres, 'ampola')
-    expect(ehErro(r)).toBe(true)
-    if (ehErro(r)) expect(r.erro.codigo).toBe('ConversaoInexata')
-  })
-
-  it('converter ida e volta devolve exatamente o original', () => {
-    fc.assert(
-      fc.property(
-        fc.bigInt({ min: 0n, max: 1_000_000n }),
-        fc.integer({ min: 1, max: 100 }),
-        (mil, fator) => {
-          const f: Fatores = { compraParaMedida: 1000n, medidaParaUso: BigInt(fator) * 1000n }
-          const medida = Quantidade.deMilesimos(mil, 'ampola')
-          const uso = deMedidaParaUso(medida, f, 'mg')
-          if (uso.tipo === 'erro') return
-          const volta = deUsoParaMedida(uso.valor, f, 'ampola')
-          expect(exigir(volta).milesimos).toBe(mil)
-        },
-      ),
-    )
   })
 })

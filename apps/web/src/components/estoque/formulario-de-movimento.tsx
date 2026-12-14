@@ -1,6 +1,6 @@
 'use client'
 
-import type { ItemNaLista, TPacienteEncontrado } from '@fir/contracts'
+import { MAXIMO_DE_ITENS_NO_USO, type ItemNaLista, type TPacienteEncontrado } from '@fir/contracts'
 import { type CodigoLido, gtinCanonico } from '@fir/domain'
 import { useEffect, useId, useRef, useState } from 'react'
 import { chamar, ErroDaApi } from '@/lib/api'
@@ -25,6 +25,11 @@ import {
  * **A unidade é escolhida entre as DECLARADAS no cadastro** — nunca digitada.
  * Uma unidade que o item não declarou é 422 no servidor (regra 10), e oferecer
  * um campo de texto aqui seria convidar o erro que o servidor vai recusar.
+ *
+ * **O USO EM PACIENTE aceita vários itens** (ADR 2026-12-13, pedido da
+ * clínica): a paciente, a data e a observação uma vez, e "+ item" para cada
+ * produto aplicado no mesmo atendimento. Tudo vai num registro só, e o
+ * servidor grava todos ou nenhum.
  */
 
 type Sub = 'entrada' | 'saida'
@@ -38,6 +43,25 @@ const ROTULO_DA_SAIDA: Record<TipoDeSaida, string> = {
 }
 
 const MOTIVOS_DE_DESCARTE = ['Vencido', 'Avaria ou quebra', 'Sobra de frasco aberto', 'Outro']
+
+/** Uma linha a mais do uso em paciente: o item, a quantidade e a unidade dele. */
+type LinhaDoUso = { chave: number; itemId: string; quantidade: string; unidade: string; lote: string }
+
+/**
+ * As unidades que o item DECLAROU, e só elas. A `medida` sempre; a de compra
+ * na entrada (a nota vem em caixas); a de uso na saída (a dose vem em mg).
+ */
+function unidadesDoItem(item: ItemNaLista | null, sub: Sub): string[] {
+  if (item === null) return []
+  return [
+    item.medida,
+    ...(sub === 'entrada' && item.compra !== null ? [item.compra.unidade] : []),
+    ...(sub === 'saida' && item.uso !== null ? [item.uso.unidade] : []),
+  ]
+}
+
+const unidadeValida = (unidades: string[], escolhida: string): string =>
+  unidades.includes(escolhida) ? escolhida : (unidades[0] ?? '')
 
 export function FormularioDeMovimento({
   sub,
@@ -92,6 +116,9 @@ export function FormularioDeMovimento({
   const [obs, setObs] = useState(loteDoFabricante === '' ? '' : `lote ${loteDoFabricante}`)
   const [erro, setErro] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
+  /** Os itens além do primeiro, só no uso em paciente. */
+  const [outras, setOutras] = useState<LinhaDoUso[]>([])
+  const proximaChave = useRef(1)
   const [lendo, setLendo] = useState(false)
   const [leitura, setLeitura] = useState<string | null>(null)
   /** O código da caixa lido que ainda não é de nenhum item: ligar ao Item escolhido. */
@@ -154,16 +181,71 @@ export function FormularioDeMovimento({
   }
 
   const item = itens.find((i) => i.id === itemId) ?? null
-  // As unidades que o item DECLAROU, e só elas. A `medida` sempre; a de compra
-  // na entrada (a nota vem em caixas); a de uso na saída (a dose vem em mg).
-  const unidades = item === null
-    ? []
-    : [
-        item.medida,
-        ...(sub === 'entrada' && item.compra !== null ? [item.compra.unidade] : []),
-        ...(sub === 'saida' && item.uso !== null ? [item.uso.unidade] : []),
-      ]
-  const unidadeEscolhida = unidades.includes(unidade) ? unidade : (unidades[0] ?? '')
+  const unidades = unidadesDoItem(item, sub)
+  const unidadeEscolhida = unidadeValida(unidades, unidade)
+  const usoEmPaciente = sub === 'saida' && tipo === 'consumo'
+  const podeIncluir = outras.length + 1 < MAXIMO_DE_ITENS_NO_USO
+
+  function incluirLinha(): void {
+    setOutras((ls) => [
+      ...ls,
+      { chave: proximaChave.current++, itemId: '', quantidade: '', unidade: '', lote: '' },
+    ])
+  }
+  function mudarLinha(chave: number, mudanca: Partial<Omit<LinhaDoUso, 'chave'>>): void {
+    setOutras((ls) => ls.map((l) => (l.chave === chave ? { ...l, ...mudanca } : l)))
+  }
+  function removerLinha(chave: number): void {
+    setOutras((ls) => ls.filter((l) => l.chave !== chave))
+  }
+
+  /** O uso em paciente, com o primeiro item e os de "+ item", num registro só. */
+  async function enviarUso(primeira: Record<string, unknown>): Promise<void> {
+    const linhas: Record<string, unknown>[] = [primeira]
+    for (const [n, l] of outras.entries()) {
+      const doItem = itens.find((i) => i.id === l.itemId) ?? null
+      if (doItem === null) {
+        setErro(`Escolha o item ${n + 2}, ou remova a linha.`)
+        return
+      }
+      const q = milesimosDoTexto(l.quantidade)
+      if (q === null || q <= 0n) {
+        setErro(`Informe a quantidade de ${doItem.nome}, maior que zero.`)
+        return
+      }
+      linhas.push({
+        itemId: doItem.id,
+        quantidade: q.toString(),
+        unidade: unidadeValida(unidadesDoItem(doItem, sub), l.unidade),
+        ...(doItem.controlaValidade && l.lote !== '' ? { lote: l.lote } : {}),
+      })
+    }
+    setSalvando(true)
+    try {
+      const r = await chamar<{ movimentos: { tipo: string; quantidade: { texto: string } }[] }>(
+        'v1/estoque/movimentos/uso',
+        {
+          method: 'POST',
+          body: JSON.stringify({ dia, pacienteId: paciente?.id, obs: obs.trim(), itens: linhas }),
+        },
+      )
+      // Só os consumos na frase; a sobra descartada (regra 15) vira o aviso do
+      // fim, senão a pessoa vê o estoque cair mais do que a dose e não entende.
+      // O texto vem assinado (é saída); na frase "Registrado: …" o sinal sobra.
+      const consumos = r.movimentos
+        .filter((m) => m.tipo === 'consumo')
+        .map((m) => m.quantidade.texto.replace(/(^|· )-/g, '$1'))
+      const descartou = r.movimentos.some((m) => m.tipo === 'descarte')
+      aoSalvar(
+        `Registrado: ${consumos.join(' e ')}` +
+          (descartou ? ' (a sobra do frasco aberto foi descartada).' : '.'),
+      )
+    } catch (e) {
+      setErro(e instanceof ErroDaApi ? e.message : 'Não consegui falar com o servidor.')
+    } finally {
+      setSalvando(false)
+    }
+  }
 
   async function enviar(e: React.FormEvent): Promise<void> {
     e.preventDefault()
@@ -194,6 +276,12 @@ export function FormularioDeMovimento({
       ...(item.controlaValidade && lote !== '' ? { lote } : {}),
     }
 
+    if (usoEmPaciente) {
+      const { dia: _dia, obs: _obs, ...primeira } = base
+      await enviarUso(primeira)
+      return
+    }
+
     let corpo: Record<string, unknown>
     if (sub === 'entrada') {
       const c = custo.trim() === '' ? null : centavosDoTexto(custo)
@@ -202,8 +290,6 @@ export function FormularioDeMovimento({
         return
       }
       corpo = { ...base, tipo: 'entrada', ...(c === null ? {} : { custo: c.toString() }) }
-    } else if (tipo === 'consumo') {
-      corpo = { ...base, tipo: 'consumo', pacienteId: paciente?.id }
     } else if (tipo === 'ajuste') {
       corpo = { ...base, tipo: 'ajuste', sentido, motivo: motivo.trim() }
     } else {
@@ -323,7 +409,18 @@ export function FormularioDeMovimento({
         </label>
       </div>
 
-      <div className="par">
+      {/* No uso em paciente, a data é do registro todo e vai junto da paciente,
+          depois dos itens; a validade é do item 1 e fica colada nele. */}
+      {usoEmPaciente ? (
+        item?.controlaValidade === true ? (
+          <label className="campo">
+            Validade (lote)
+            <input type="date" value={lote} onChange={(e) => setLote(e.target.value)} />
+            <small>Vazio = o que vence primeiro.</small>
+          </label>
+        ) : null
+      ) : (
+        <div className="par">
         <label className="campo">
           Data
           <input
@@ -347,8 +444,9 @@ export function FormularioDeMovimento({
         ) : (
           <div />
         )}
-      </div>
+        </div>
 
+      )}
       {sub === 'entrada' && podeGerir ? (
         <label className="campo">
           Custo por {item?.medida ?? 'unidade'} (R$)
@@ -361,8 +459,89 @@ export function FormularioDeMovimento({
         </label>
       ) : null}
 
-      {sub === 'saida' && tipo === 'consumo' ? (
-        <SeletorDePaciente escolhido={paciente} aoEscolher={setPaciente} />
+      {usoEmPaciente
+        ? outras.map((l, n) => {
+            const doItem = itens.find((i) => i.id === l.itemId) ?? null
+            const us = unidadesDoItem(doItem, sub)
+            return (
+              <fieldset key={l.chave} className="linha-do-uso">
+                <legend>Item {n + 2}</legend>
+                <label className="campo">
+                  Item
+                  <select
+                    value={l.itemId}
+                    onChange={(e) => mudarLinha(l.chave, { itemId: e.target.value, unidade: '', lote: '' })}
+                  >
+                    <option value="">Selecione</option>
+                    {itens.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.nome}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="par">
+                  <label className="campo">
+                    Quantidade
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={l.quantidade}
+                      onChange={(e) => mudarLinha(l.chave, { quantidade: e.target.value })}
+                    />
+                  </label>
+                  <label className="campo">
+                    Unidade
+                    <select
+                      value={unidadeValida(us, l.unidade)}
+                      onChange={(e) => mudarLinha(l.chave, { unidade: e.target.value })}
+                      disabled={us.length <= 1}
+                    >
+                      {us.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {doItem?.controlaValidade === true ? (
+                  <label className="campo">
+                    Validade (lote)
+                    <input
+                      type="date"
+                      value={l.lote}
+                      onChange={(e) => mudarLinha(l.chave, { lote: e.target.value })}
+                    />
+                    <small>Vazio = o que vence primeiro.</small>
+                  </label>
+                ) : null}
+                <span className="botoes">
+                  <button type="button" className="link" onClick={() => removerLinha(l.chave)}>
+                    Remover item {n + 2}
+                  </button>
+                </span>
+              </fieldset>
+            )
+          })
+        : null}
+
+      {usoEmPaciente && podeIncluir ? (
+        <span className="botoes">
+          <button type="button" className="btn ghost" onClick={incluirLinha}>
+            + item
+          </button>
+        </span>
+      ) : null}
+
+      {usoEmPaciente ? (
+        <>
+          <label className="campo">
+            Data
+            <input type="date" max={hoje} required value={dia} onChange={(e) => setDia(e.target.value)} />
+          </label>
+          <SeletorDePaciente escolhido={paciente} aoEscolher={setPaciente} />
+        </>
       ) : null}
 
       {sub === 'saida' && tipo === 'descarte' ? (

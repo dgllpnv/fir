@@ -467,12 +467,15 @@ Três unidades, e as conversões vivem **no cadastro**:
 1 medida     = fatorUso    × unidUso    (1 ampola = 5 mg)
 ```
 
-`medida` é a unidade de estoque, e **saldo é sempre em `medida`**.
+`medida` é a unidade de estoque: a da contagem e a da tela.
+
+**`Unidade do saldo`** é a menor unidade declarada do item: `unidUso` quando ele tem uma, `medida` quando não (ADR 2026-12-13). Todo movimento é gravado em milésimos dela, e é por isso que 2,5 mg de um frasco de 60 mg é exato. A tela continua mostrando em `medida`, com a dose ao lado ("0,042 Frasco · 2,5 mg"). Depois do primeiro movimento, `medida`, `unidUso` e `fatorUso` não mudam: o histórico mudaria de significado.
 
 **Invariantes:**
 - **Cada conversão viaja inteira ou não viaja.** "Caixa" sem dizer quantas ampolas vêm nela não é conversão: é um rótulo que a tela mostra e que nenhuma conta usa. O protótipo aceita o par meio preenchido e o descarta na leitura, então a clínica cadastra "caixa", não vê erro, e a entrada em caixas simplesmente não aparece como opção.
 - **Unidade de compra ou de uso igual à `medida` é recusada.** A conversão nunca seria aplicada (a medida casa primeiro), e o número gravado passaria a depender da ordem dos `if`.
 - **Converter unidade que o item não declarou é ERRO**, nunca uma conversão em silêncio (regra 10) — o silêncio aqui é a dose mil vezes maior.
+- **O mínimo é cadastro, em `medida`**, e é comparado com o saldo sem arredondar (converte o mínimo, não o saldo).
 - **O mínimo nulo é "este item não tem mínimo", e não "o mínimo é zero".** Tratá-los igual faz nenhum item ficar abaixo dele, e a tarefa de reposição nunca nasce.
 - **O campo de quantidade na API é `saldoEmEstoque`, nunca `saldo`.** `saldo` está em `CAMPOS_MONETARIOS` por causa do saldo em aberto da paciente, e a redação de valores casa **nome de chave** sem olhar o tipo — chamado `saldo`, o número era apagado para quem não tem `valores`, e a tela do estoque da enfermagem mostrava o catálogo inteiro **sem número nenhum**. É o mesmo conserto de `resultado` → `resultadoDoMes`: nome genérico em dinheiro é nome que colide.
 

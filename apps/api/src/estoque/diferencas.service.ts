@@ -1,5 +1,5 @@
 import type { ReconhecerDiferencas, ResultadoDoReconhecimento } from '@fir/contracts'
-import { analiseDaContagem } from '@fir/domain'
+import { analiseDaContagem, unidadeDoSaldo } from '@fir/domain'
 import {
   ConflictException,
   Inject,
@@ -11,7 +11,7 @@ import { type Ator, SessaoDeSuporteNaoAssina, pessoaDoAtor } from '../banco/ator
 import { BancoService } from '../banco/banco.service'
 import type { ClinicaId } from '../banco/clinica-id'
 import { ContagensService } from './contagens.service'
-import { movimentosDosItens } from './movimentos.repositorio'
+import { movimentosDosItens, unidadesDe } from './movimentos.repositorio'
 
 type Contexto = { readonly clinicaId: ClinicaId; readonly ator: Ator; readonly fuso: string }
 
@@ -66,8 +66,13 @@ export class DiferencasService {
         )
       }
 
-      const daLista = await c.query<{ item_id: string; medida: string }>(
-        `SELECT ic.item_id, i.medida
+      const daLista = await c.query<{
+        item_id: string
+        medida: string
+        unid_uso: string | null
+        fator_uso: string | null
+      }>(
+        `SELECT ic.item_id, i.medida, i.unid_uso, i.fator_uso::text AS fator_uso
            FROM itens_da_contagem ic JOIN itens_de_estoque i ON i.id = ic.item_id
           WHERE ic.contagem_id = $1 AND ic.item_id = ANY($2::uuid[])`,
         [contagemId, pedidos],
@@ -84,7 +89,9 @@ export class DiferencasService {
       let reconhecidas = 0
       let jaReconhecidas = 0
       for (const i of daLista.rows) {
-        const a = analiseDaContagem(movs.get(i.item_id) ?? [], contagemId, i.medida)
+        // Na unidade do saldo, como os movimentos: a diferença congelada fica
+        // nela também, e a tela a converte para `medida` (ADR 2026-12-13).
+        const a = analiseDaContagem(movs.get(i.item_id) ?? [], contagemId, unidadeDoSaldo(unidadesDe(i)))
         // Sem esperado (primeira contagem) ou sem diferença: não há o que reconhecer.
         if (a === null || !a.temEsperado || a.diferenca.milesimos === 0n) {
           throw new UnprocessableEntityException('Um dos itens não tem diferença a reconhecer.')

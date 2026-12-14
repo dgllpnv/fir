@@ -11,7 +11,7 @@ import {
   SEMELHANCA_SUGESTAO,
   ehErro,
   normalizarNome,
-  paraMedida,
+  paraSaldo,
   semelhancaDeNome,
 } from '@fir/domain'
 import { Inject, Injectable, UnprocessableEntityException } from '@nestjs/common'
@@ -25,7 +25,7 @@ import { LeitorDeNota } from './leitor-de-nota'
 import {
   gravarMovimento,
   itemParaEscrita,
-  quantidadeNaSaida,
+  movimentoParaSaida,
 } from './movimentos.repositorio'
 
 /**
@@ -222,7 +222,7 @@ export class NotasService {
          * A CONVERSÃO, e ela vem sempre de um CADASTRO (regra 9).
          *
          *  - `cadastro`: a unidade é uma das três do item, e quem converte é
-         *    `paraMedida`.
+         *    `paraSaldo`.
          *  - `nota`: a unidade é a da nota, com o fator que a clínica
          *    confirmou — e esse fator é **gravado no vínculo**, que é o
          *    cadastro do produto daquele fornecedor.
@@ -232,15 +232,15 @@ export class NotasService {
         let milesimos: bigint
         let custo: bigint | null
         if (l.como === 'cadastro') {
-          const emMedida = paraMedida(Quantidade.deMilesimos(l.quantidade, l.unidade), item)
-          if (ehErro(emMedida)) {
+          const noSaldo = paraSaldo(Quantidade.deMilesimos(l.quantidade, l.unidade), item)
+          if (ehErro(noSaldo)) {
             throw new UnprocessableEntityException({
               statusCode: 422,
-              codigo: emMedida.erro.codigo,
-              message: emMedida.erro.mensagem,
+              codigo: noSaldo.erro.codigo,
+              message: noSaldo.erro.mensagem,
             })
           }
-          milesimos = emMedida.valor.milesimos
+          milesimos = noSaldo.valor.milesimos
           custo = l.custo ?? null
         } else {
           // `quantidade` está em milésimos da unidade da NOTA, e `fator` em
@@ -266,6 +266,17 @@ export class NotasService {
             l.custoDaNota == null
               ? null
               : (l.custoDaNota * UMA_POR_UMA + l.fator / 2n) / l.fator
+          // O fator da nota está em `medida`; o que se grava é a unidade do
+          // saldo (ADR 2026-12-13). A multiplicação pelo fator de uso é exata.
+          const noSaldo = paraSaldo(Quantidade.deMilesimos(milesimos, item.medida), item)
+          if (ehErro(noSaldo)) {
+            throw new UnprocessableEntityException({
+              statusCode: 422,
+              codigo: noSaldo.erro.codigo,
+              message: noSaldo.erro.mensagem,
+            })
+          }
+          milesimos = noSaldo.valor.milesimos
 
           if (l.codigo !== '') {
             await c.query(
@@ -383,6 +394,8 @@ export class NotasService {
       item_id: string
       item_nome: string
       medida: string
+      unid_uso: string | null
+      fator_uso: string | null
       milesimos: string
       dia: string
       em: Date
@@ -390,7 +403,7 @@ export class NotasService {
       custo: string | null
       obs: string
     }>(
-      `SELECT m.id, m.item_id, i.nome AS item_nome, i.medida,
+      `SELECT m.id, m.item_id, i.nome AS item_nome, i.medida, i.unid_uso, i.fator_uso::text AS fator_uso,
               m.milesimos::text AS milesimos,
               to_char(m.dia, 'YYYY-MM-DD') AS dia, m.em,
               to_char(m.lote, 'YYYY-MM-DD') AS lote, m.custo::text AS custo, m.obs
@@ -409,9 +422,7 @@ export class NotasService {
           itemId: l.item_id,
           itemNome: l.item_nome,
           tipo: 'entrada',
-          quantidade: quantidadeNaSaida(
-            Quantidade.deMilesimos(BigInt(l.milesimos), l.medida),
-          ),
+          quantidade: movimentoParaSaida(BigInt(l.milesimos), l),
           dia: l.dia,
           em: l.em.toISOString(),
           lote: l.lote,

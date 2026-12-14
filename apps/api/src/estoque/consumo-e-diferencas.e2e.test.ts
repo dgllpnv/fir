@@ -4,7 +4,7 @@ import {
   type Relogio,
   type TipoDeMovimento,
   lotesComSaldo,
-  saldoEmMedida,
+  saldoDerivado,
 } from '@fir/domain'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
@@ -467,9 +467,11 @@ describe('POST /v1/estoque/contagens/:id/reconhecer', () => {
     expect(item.diferencaReconhecida.quantidadeEmEstoque.milesimos).toBe('-2000')
     expect(item.diferencaReconhecida.por).toBe('Helena Prado')
 
+    // No banco, na unidade do saldo (mg): −2 ampolas = −10 mg. A tela, acima,
+    // mostra em ampola (ADR 2026-12-13).
     const linhas = await linhasReconhecidas(id)
     expect(linhas).toEqual([
-      { diferenca_milesimos: '-2000', motivo: 'Inventário', reconhecida_por: pessoaGestora },
+      { diferenca_milesimos: '-10000', motivo: 'Inventário', reconhecida_por: pessoaGestora },
     ])
 
     // EFEITO ZERO: mesmo saldo, mesmo número de movimentos.
@@ -572,10 +574,11 @@ describe('POST /v1/estoque/contagens/:id/reconhecer', () => {
               itemId: frasco, tipo: 'entrada', quantidade: String(entrada * 1000), unidade: 'ampola', dia: HOJE,
             }).expect(201)
           }
-          // Antes de contar, o esperado é 10 + entrada; a contagem do inicial foi apagada acima.
+          // Antes de contar, o esperado é 10 + entrada; a contagem do inicial foi
+          // apagada acima. Gravada em mg, a unidade do saldo: 10 ampolas = 50 mg.
           await migrate.query(
             `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia)
-             VALUES ($1, $2, 'contagem', 10000, $3::date - 1)`,
+             VALUES ($1, $2, 'contagem', 50000, $3::date - 1)`,
             [clinica, frasco, HOJE],
           )
           const { id } = await abrirEConcluir(frasco, String(contado * 1000))
@@ -586,7 +589,8 @@ describe('POST /v1/estoque/contagens/:id/reconhecer', () => {
             expect(r.status).toBe(422) // nada a reconhecer
           } else {
             expect(r.status).toBe(200)
-            expect((await linhasReconhecidas(id))[0]!.diferenca_milesimos).toBe(String(contado * 1000 - esperado))
+            // Congelada em mg (× 5 por ampola); a tela converte.
+            expect((await linhasReconhecidas(id))[0]!.diferenca_milesimos).toBe(String((contado * 1000 - esperado) * 5))
           }
           expect(await saldoDe(frasco)).toBe(antes)
           expect(antes).toBe(String(contado * 1000))
@@ -653,7 +657,7 @@ describe('drift: a diferença reconhecida (congelada) x a de hoje', () => {
     const item = (await criarItem(gestora, { ...FRASCO, nome: 'Drift 5 mg' }).expect(201)).body.id
     await migrate.query(
       `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia)
-       VALUES ($1, $2, 'contagem', 10000, '2026-10-29')`,
+       VALUES ($1, $2, 'contagem', 50000, '2026-10-29')`, // 10 ampolas, em mg
       [clinica, item],
     )
     const { id } = await abrirEConcluir(item, '8000') // esperado 10, contado 8 → −2
@@ -665,7 +669,7 @@ describe('drift: a diferença reconhecida (congelada) x a de hoje', () => {
     // Entrada RETROATIVA (dia 31/10): cai entre as duas contagens → esperado 11.
     await migrate.query(
       `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia)
-       VALUES ($1, $2, 'entrada', 1000, '2026-10-31')`,
+       VALUES ($1, $2, 'entrada', 5000, '2026-10-31')`, // 1 ampola, em mg
       [clinica, item],
     )
     const v = await srv().get(`/v1/estoque/contagens/${id}`).set('Cookie', gestora).expect(200)
@@ -673,7 +677,7 @@ describe('drift: a diferença reconhecida (congelada) x a de hoje', () => {
     expect(depois.diferencaReconhecida.quantidadeEmEstoque.milesimos).toBe('-2000')
     expect(depois.diferencaReconhecida.hojeEmEstoque.milesimos).toBe('-3000')
     expect(depois.diferencaEmEstoque.milesimos).toBe('-3000')
-    expect((await linhasReconhecidas(id))[0]!.diferenca_milesimos).toBe('-2000')
+    expect((await linhasReconhecidas(id))[0]!.diferenca_milesimos).toBe('-10000') // −2 ampolas, em mg
   })
 })
 
@@ -791,7 +795,7 @@ describe('PROPRIEDADE por lote: reconhecer não muda o saldo nem o saldo por lot
           const ler = async () => {
             const m = await movsDoItem(item)
             return {
-              saldo: saldoEmMedida(m, 'ampola').saldo.milesimos,
+              saldo: saldoDerivado(m, 'ampola').saldo.milesimos,
               lotes: lotesComSaldo(m, 'ampola').map((l) => [l.lote, l.saldo.milesimos]),
               n: m.length,
             }
@@ -820,6 +824,7 @@ describe('Consumo — conversões, limites e líquido (cenários do validador de
       }).expect(201)
     ).body.id
 
+  /** `milesimos` na unidade do SALDO, a de uso (mg): é o que o banco guarda. */
   const gastar = (item: string, milesimos: string) =>
     migrate.query(
       `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia, paciente_id)
@@ -832,14 +837,16 @@ describe('Consumo — conversões, limites e líquido (cenários do validador de
 
   it('fator de uso 2500: 0,4 ampola = "1 mg"', async () => {
     const i = await itemComUso('Fator 2500', '2500')
-    await gastar(i, '400')
-    expect(linhaDe((await consumo(gestora, pacA).expect(200)).body, 'Fator 2500').quantidadeEmUso!.texto).toBe('1 mg')
+    await gastar(i, '1000') // 1 mg
+    const l = linhaDe((await consumo(gestora, pacA).expect(200)).body, 'Fator 2500')
+    expect(l.quantidade.milesimos).toBe('400')
+    expect(l.quantidadeEmUso!.texto).toBe('1 mg')
   })
 
   it('fator de uso 3000: 0,5 = "1,5 mg" e 0,333 = "0,999 mg"', async () => {
     const i = await itemComUso('Fator 3000', '3000')
-    await gastar(i, '500')
-    await gastar(i, '333')
+    await gastar(i, '1500') // 0,5 ampola
+    await gastar(i, '999') // 0,333 ampola
     const r = await consumo(gestora, pacA).expect(200)
     const textos = (r.body.itens as LinhaT[])
       .filter((x) => x.item === 'Fator 3000')
@@ -848,12 +855,18 @@ describe('Consumo — conversões, limites e líquido (cenários do validador de
     expect(textos).toEqual(['0,999 mg', '1,5 mg'])
   })
 
-  it('conversão INEXATA (0,001 ampola, fator 2500) não inventa dose: quantidadeEmUso = null', async () => {
-    const i = await itemComUso('Inexato', '2500')
+  /**
+   * Antes da ADR 2026-12-13 o consumo era gravado em ampola, e 0,001 ampola de
+   * fator 2500 (2,5 mg) não tinha dose exata para mostrar. Agora o gravado É a
+   * dose: o menor consumo possível (0,001 mg) sai exato em mg, e só a coluna em
+   * ampola arredonda, para exibir.
+   */
+  it('a dose é o valor gravado: 0,001 mg sai exato, e a ampola arredonda só na tela', async () => {
+    const i = await itemComUso('Menor dose', '2500')
     await gastar(i, '1')
-    const l = linhaDe((await consumo(gestora, pacA).expect(200)).body, 'Inexato')
-    expect(l.quantidade.milesimos).toBe('1')
-    expect(l.quantidadeEmUso).toBeNull()
+    const l = linhaDe((await consumo(gestora, pacA).expect(200)).body, 'Menor dose')
+    expect(l.quantidade.milesimos).toBe('0') // 0,0004 ampola, arredondada
+    expect(l.quantidadeEmUso!.texto).toBe('0,001 mg')
   })
 
   it('acima de 2^53 não perde precisão (9007199254740993 milésimos)', async () => {
@@ -869,8 +882,8 @@ describe('Consumo — conversões, limites e líquido (cenários do validador de
 
   it('`liquidoPorItem`: consumo menos estorno, no servidor e sobre o histórico inteiro', async () => {
     const i = await itemComUso('Liquido', '5000')
-    await gastar(i, '500')
-    await gastar(i, '500')
+    await gastar(i, '2500') // 0,5 ampola
+    await gastar(i, '2500')
     const origem = await migrate.query<{ id: string }>(
       `SELECT id FROM movimentos_de_estoque WHERE item_id = $1 AND tipo = 'consumo' LIMIT 1`,
       [i],
@@ -886,17 +899,17 @@ describe('Consumo — conversões, limites e líquido (cenários do validador de
     // Somar as 3 linhas ignorando o flag daria 1,5; o líquido é 0,5.
     expect(r.body.itens).toHaveLength(3)
     const liq = (r.body.liquidoPorItem as { item: string; quantidade: { texto: string } }[]).find((x) => x.item === 'Liquido')!
-    expect(liq.quantidade.texto).toBe('0,5 ampola')
+    expect(liq.quantidade.texto).toBe('0,5 ampola · 2,5 mg')
   })
 
   it('o líquido cobre as OUTRAS páginas (25 linhas de 0,1 = 2,5 ampolas)', async () => {
     const i = await itemComUso('Paginado', '5000')
-    for (let k = 0; k < 25; k++) await gastar(i, '100')
+    for (let k = 0; k < 25; k++) await gastar(i, '500') // 0,1 ampola
     const r = await consumo(gestora, pacA).expect(200)
     expect(r.body.itens).toHaveLength(20)
     expect(
       (r.body.liquidoPorItem as { item: string; quantidade: { texto: string } }[]).find((x) => x.item === 'Paginado')!
         .quantidade.texto,
-    ).toBe('2,5 ampola')
+    ).toBe('2,5 ampola · 12,5 mg')
   })
 })

@@ -5,12 +5,15 @@ import {
   MEDIDA_INTEIRA,
   type MovimentoDeEstoque,
   baixaDoItem,
-  deMedidaParaExibicao,
+  doSaldoParaExibicao,
+  doSaldoParaMedida,
   loteSugerido,
   lotesComSaldo,
-  paraMedida,
-  saldoEmMedida,
+  milesimosPorMedida,
+  paraSaldo,
+  saldoDerivado,
   sinalDoTipo,
+  unidadeDoSaldo,
 } from './estoque'
 import { Quantidade } from './quantidade'
 import { ehErro, ehOk, exigir } from './resultado'
@@ -58,100 +61,148 @@ const mg = (m: bigint) => Quantidade.deMilesimos(m, 'mg')
 const ampola = (m: bigint) => Quantidade.deMilesimos(m, 'ampola')
 const caixa = (m: bigint) => Quantidade.deMilesimos(m, 'caixa')
 
-describe('paraMedida — a conversão vem do CADASTRO', () => {
-  it('mg vira ampola pelo `fatorUso` do item: 2,5 mg = 0,5 ampola', () => {
-    expect(exigir(paraMedida(mg(2_500n), FRASCO)).milesimos).toBe(500n)
+/** O caso do vídeo de 11/12: conta em Frasco, aplica em mg, 1 Frasco = 60 mg, aproveita a sobra. */
+const TIRZEPATIDA: ItemComUnidades = {
+  medida: 'Frasco',
+  unidCompra: null,
+  fatorCompra: null,
+  unidUso: 'mg',
+  fatorUso: 60_000n,
+  aproveitaSobra: true,
+}
+const frasco = (m: bigint) => Quantidade.deMilesimos(m, 'Frasco')
+
+describe('a unidade do saldo é a MENOR do item (ADR 2026-12-13)', () => {
+  it('com unidade de uso, o saldo é nela; sem, é a medida', () => {
+    expect(unidadeDoSaldo(FRASCO)).toBe('mg')
+    expect(milesimosPorMedida(FRASCO)).toBe(5_000n)
+    expect(unidadeDoSaldo(SERINGA)).toBe('un.')
+    expect(milesimosPorMedida(SERINGA)).toBe(MEDIDA_INTEIRA)
   })
 
-  it('caixa vira ampola pelo `fatorCompra`: 2 caixas = 8 ampolas', () => {
-    expect(exigir(paraMedida(caixa(2_000n), FRASCO)).milesimos).toBe(8_000n)
+  it('O CASO DO VÍDEO: 2,5 mg de um frasco de 60 mg entra exato (antes: "não dá um valor exato")', () => {
+    for (const dose of [2_500n, 5_000n, 7_500n, 10_000n, 12_500n, 15_000n]) {
+      const b = exigir(baixaDoItem(mg(dose), TIRZEPATIDA))
+      expect(b.consumo.formatar()).toBe(mg(dose).formatar())
+      expect(b.descarte).toBeNull()
+    }
   })
 
-  it('a própria `medida` atravessa sem conversão', () => {
-    expect(exigir(paraMedida(ampola(1_500n), FRASCO)).milesimos).toBe(1_500n)
+  it('PROPRIEDADE: toda dose com até 3 casas, em qualquer fator, entra sem erro e sem arredondar', () => {
+    fc.assert(
+      fc.property(fc.bigInt({ min: 1n, max: 10_000_000n }), fc.bigInt({ min: 1n, max: 1_000_000n }), (dose, fator) => {
+        const item: ItemComUnidades = { ...TIRZEPATIDA, fatorUso: fator }
+        expect(exigir(paraSaldo(mg(dose), item)).milesimos).toBe(dose)
+      }),
+      { numRuns: 300 },
+    )
+  })
+})
+
+describe('paraSaldo — a conversão vem do CADASTRO', () => {
+  it('a dose em mg já é a unidade do saldo: atravessa sem conversão', () => {
+    expect(exigir(paraSaldo(mg(2_500n), FRASCO)).formatar()).toBe('2,5 mg')
+  })
+
+  it('caixa vira mg pelos dois fatores: 2 caixas = 8 ampolas = 40 mg', () => {
+    expect(exigir(paraSaldo(caixa(2_000n), FRASCO)).formatar()).toBe('40 mg')
+  })
+
+  it('a contagem em medida vira mg: 1,5 ampola = 7,5 mg; 1 Frasco = 60 mg', () => {
+    expect(exigir(paraSaldo(ampola(1_500n), FRASCO)).formatar()).toBe('7,5 mg')
+    expect(exigir(paraSaldo(frasco(1_000n), TIRZEPATIDA)).formatar()).toBe('60 mg')
+  })
+
+  it('item sem unidade de uso: o saldo é a própria medida, como sempre foi', () => {
+    expect(exigir(paraSaldo(Quantidade.deMilesimos(1_500n, 'un.'), SERINGA)).formatar()).toBe('1,5 un.')
   })
 
   it('UNIDADE DESCONHECIDA LANÇA ERRO — nunca converte em silêncio (regra 10)', () => {
     // `UI` é unidade de dose de outro item. Sem esta recusa, o número passaria
-    // como se fosse ampola, e a dose aplicada seria mil vezes a prescrita.
-    const r = paraMedida(Quantidade.deMilesimos(20_000n, 'UI'), FRASCO)
+    // como se fosse mg, e a dose aplicada seria outra.
+    const r = paraSaldo(Quantidade.deMilesimos(20_000n, 'UI'), FRASCO)
     expect(ehErro(r) && r.erro.codigo).toBe('UnidadeNaoDeclarada')
     expect(ehErro(r) && r.erro.mensagem).toContain('UI')
   })
 
   it('a unidade de USO de um item que não a declarou é recusada', () => {
-    // A seringa não tem `unidUso`. Mandar "mg" para ela é erro de cadastro ou
-    // de corpo, e as duas coisas têm de parar aqui.
-    expect(ehErro(paraMedida(mg(1_000n), SERINGA))).toBe(true)
+    expect(ehErro(paraSaldo(mg(1_000n), SERINGA))).toBe(true)
   })
 
-  it('conversão INEXATA é recusada, com a frase que manda conferir o cadastro', () => {
-    // 1 mg com `fatorUso = 5` daria 0,2 ampola = 200 milésimos — exato. O caso
-    // inexato é o que não divide: 1 ampola = 3 mg, dose de 1 mg → 1/3 ampola.
-    const tres: ItemComUnidades = { ...FRASCO, fatorUso: 3_000n }
-    const r = paraMedida(mg(1_000n), tres)
+  it('conversão INEXATA continua recusada: 0,001 ampola de 2,5 mg seria 0,0025 mg', () => {
+    const quebrado: ItemComUnidades = { ...FRASCO, fatorUso: 2_500n }
+    const r = paraSaldo(ampola(1n), quebrado)
     expect(ehErro(r) && r.erro.codigo).toBe('ConversaoInexata')
   })
+})
 
-  it('IDA E VOLTA devolve exatamente o original, para toda dose exata', () => {
-    /**
-     * **CONSTRUÍDO, não sorteado.** A lição medida duas vezes neste projeto:
-     * gerador uniforme não acha fronteira. O espaço que importa aqui é o das
-     * doses que o `fatorUso` divide — e é ele que é varrido, inteiro.
-     */
-    for (const passo of [1n, 2n, 5n, 1_000n]) {
-      const f = passo * 1_000n
+describe('doSaldoParaMedida e doSaldoParaExibicao — SÓ PARA EXIBIR', () => {
+  it('57,5 mg de um frasco de 60 mg aparecem como 0,958 Frasco (arredondado no milésimo)', () => {
+    expect(doSaldoParaMedida(mg(57_500n), TIRZEPATIDA).formatar()).toBe('0,958 Frasco')
+    expect(doSaldoParaMedida(mg(60_000n), TIRZEPATIDA).formatar()).toBe('1 Frasco')
+  })
+
+  it('meio para longe do zero, nos dois sentidos (a diferença negativa também)', () => {
+    // 0,03 mg = 0,0005 frasco: o meio exato.
+    expect(doSaldoParaMedida(mg(30n), TIRZEPATIDA).milesimos).toBe(1n)
+    expect(doSaldoParaMedida(mg(-30n), TIRZEPATIDA).milesimos).toBe(-1n)
+  })
+
+  it('IDA E VOLTA: medida → saldo → medida devolve exatamente o contado', () => {
+    for (const f of [1_000n, 2_000n, 5_000n, 60_000n, 100_000n]) {
       const item: ItemComUnidades = { ...FRASCO, fatorUso: f }
       for (const ampolas of [1n, 499n, 500n, 999n, 1_000n, 1_001n, 7_500n]) {
-        const emUso = exigir(deMedidaParaExibicao(ampola(ampolas), item, 'uso'))
-        const volta = exigir(paraMedida(emUso, item))
-        expect(volta.milesimos, `fator ${f}, ${ampolas} milésimos de ampola`).toBe(ampolas)
+        const noSaldo = exigir(paraSaldo(ampola(ampolas), item))
+        expect(doSaldoParaMedida(noSaldo, item).milesimos, `fator ${f}, ${ampolas}`).toBe(ampolas)
       }
     }
+  })
+
+  it('a dose aparece em uso, e a caixa pelos dois fatores', () => {
+    expect(exigir(doSaldoParaExibicao(mg(7_500n), FRASCO, 'uso')).formatar()).toBe('7,5 mg')
+    expect(exigir(doSaldoParaExibicao(mg(40_000n), FRASCO, 'compra')).formatar()).toBe('2 caixa')
+  })
+
+  it('item que não declarou a unidade devolve ERRO, não um palpite', () => {
+    expect(ehErro(doSaldoParaExibicao(Quantidade.deMilesimos(1_000n, 'un.'), SERINGA, 'uso'))).toBe(true)
+    expect(ehErro(doSaldoParaExibicao(Quantidade.deMilesimos(1_000n, 'un.'), SERINGA, 'compra'))).toBe(true)
   })
 })
 
 describe('baixaDoItem — a sobra de frasco aberto (regra 15)', () => {
   it('dose de 0,5 ampola num item que NÃO aproveita gera DOIS movimentos', () => {
     const b = exigir(baixaDoItem(mg(2_500n), FRASCO))
-    expect(b.consumo.milesimos).toBe(500n)
-    expect(b.descarte?.milesimos).toBe(500n)
+    expect(b.consumo.formatar()).toBe('2,5 mg')
+    expect(b.descarte?.formatar()).toBe('2,5 mg')
     // **O FRASCO INTEIRO saiu da prateleira.** Nunca um arredondamento.
-    expect(b.consumo.milesimos + (b.descarte?.milesimos ?? 0n)).toBe(MEDIDA_INTEIRA)
+    expect(b.consumo.milesimos + (b.descarte?.milesimos ?? 0n)).toBe(milesimosPorMedida(FRASCO))
   })
 
   it('dose EXATAMENTE igual a uma medida não gera descarte de zero', () => {
-    /**
-     * A fronteira que o sorteio uniforme não distingue. Um descarte de zero é
-     * uma linha de perda que a análise do estoque tem de explicar e que nunca
-     * aconteceu.
-     */
     const b = exigir(baixaDoItem(mg(5_000n), FRASCO))
-    expect(b.consumo.milesimos).toBe(1_000n)
+    expect(b.consumo.formatar()).toBe('5 mg')
     expect(b.descarte).toBeNull()
   })
 
   it('dose de 1,5 ampola descarta 0,5 — sobe para a PRÓXIMA medida inteira', () => {
-    // 7,5 mg = 1,5 ampola: dois frascos abertos, meia ampola jogada fora.
     const b = exigir(baixaDoItem(mg(7_500n), FRASCO))
-    expect(b.consumo.milesimos).toBe(1_500n)
-    expect(b.descarte?.milesimos).toBe(500n)
-    expect(b.consumo.milesimos + b.descarte!.milesimos).toBe(2n * MEDIDA_INTEIRA)
+    expect(b.consumo.formatar()).toBe('7,5 mg')
+    expect(b.descarte?.formatar()).toBe('2,5 mg')
+  })
+
+  it('a dose lançada em MEDIDA também baixa, convertida para o saldo', () => {
+    const b = exigir(baixaDoItem(ampola(500n), FRASCO))
+    expect(b.consumo.formatar()).toBe('2,5 mg')
+    expect(b.descarte?.formatar()).toBe('2,5 mg')
   })
 
   it('item que APROVEITA a sobra gera UM movimento, mesmo em dose fracionária', () => {
     const b = exigir(baixaDoItem(mg(2_500n), FRASCO_APROVEITA))
-    expect(b.consumo.milesimos).toBe(500n)
+    expect(b.consumo.formatar()).toBe('2,5 mg')
     expect(b.descarte).toBeNull()
   })
 
   it('item SEM unidade de uso nunca gera descarte de sobra', () => {
-    /**
-     * É a regra do protótipo (`sobraDescartada = !!usoItem(it) && !aproveita`),
-     * e ela está certa: "sobra de frasco aberto" só existe onde há frasco de
-     * que se tira dose. Numa seringa, arredondar para cima descartaria meia
-     * seringa que ninguém abriu.
-     */
     const meia: ItemComUnidades = { ...SERINGA, aproveitaSobra: false }
     const b = exigir(baixaDoItem(Quantidade.deMilesimos(500n, 'un.'), meia))
     expect(b.consumo.milesimos).toBe(500n)
@@ -164,36 +215,28 @@ describe('baixaDoItem — a sobra de frasco aberto (regra 15)', () => {
   })
 
   /**
-   * **A PROPRIEDADE, com o gerador ancorado nas fronteiras.**
-   *
-   * O invariante: consumo + descarte é **sempre** um múltiplo exato de uma
-   * medida inteira, e é o MENOR múltiplo que cobre a dose. Isto é o que
-   * garante que o estoque baixa frascos inteiros — e é onde um `Math.ceil` em
-   * ponto flutuante erraria por um milésimo em dose grande.
-   *
-   * O gerador sorteia o resto DENTRO de uma medida de propósito (0 incluído,
-   * `MEDIDA_INTEIRA − 1` incluído): sorteando em `[1, 10^9]` o resto zero
-   * praticamente nunca sai, e é justamente ele que distingue "não cria
-   * descarte" de "cria um descarte de zero".
+   * **A PROPRIEDADE, com o gerador ancorado nas fronteiras.** consumo +
+   * descarte é sempre o MENOR múltiplo de uma medida inteira (na unidade do
+   * saldo) que cobre a dose. O resto é sorteado DENTRO de uma medida, com 0 e
+   * o último milésimo incluídos: é o zero que distingue "não cria descarte" de
+   * "cria um descarte de zero".
    */
   it('PROPRIEDADE: consumo + descarte é o menor múltiplo de medida que cobre a dose', () => {
+    const porMedida = milesimosPorMedida(FRASCO)
     fc.assert(
       fc.property(
         fc.bigInt({ min: 0n, max: 500n }),
-        fc.bigInt({ min: 0n, max: MEDIDA_INTEIRA - 1n }),
+        fc.bigInt({ min: 0n, max: porMedida - 1n }),
         (inteiras, resto) => {
-          const emMedida = inteiras * MEDIDA_INTEIRA + resto
-          if (emMedida === 0n) return
-          // A dose viaja em mg para que a conversão do cadastro participe.
-          const emUso = exigir(deMedidaParaExibicao(ampola(emMedida), FRASCO, 'uso'))
-          const b = exigir(baixaDoItem(emUso, FRASCO))
+          const dose = inteiras * porMedida + resto
+          if (dose === 0n) return
+          const b = exigir(baixaDoItem(mg(dose), FRASCO))
           const total = b.consumo.milesimos + (b.descarte?.milesimos ?? 0n)
 
-          expect(b.consumo.milesimos).toBe(emMedida)
-          expect(total % MEDIDA_INTEIRA).toBe(0n)
-          expect(total).toBeGreaterThanOrEqual(emMedida)
-          expect(total - emMedida).toBeLessThan(MEDIDA_INTEIRA)
-          // E o descarte existe se e somente se há resto.
+          expect(b.consumo.milesimos).toBe(dose)
+          expect(total % porMedida).toBe(0n)
+          expect(total).toBeGreaterThanOrEqual(dose)
+          expect(total - dose).toBeLessThan(porMedida)
           expect(b.descarte === null).toBe(resto === 0n)
         },
       ),
@@ -222,9 +265,9 @@ const mov = (
   lote,
 })
 
-describe('saldoEmMedida — DERIVADO, nunca um campo (regra 11)', () => {
+describe('saldoDerivado — DERIVADO, nunca um campo (regra 11)', () => {
   it('sem movimento nenhum, o saldo é zero e o item está SEM CONTAGEM', () => {
-    const s = saldoEmMedida([], 'ampola')
+    const s = saldoDerivado([], 'ampola')
     expect(s.saldo.milesimos).toBe(0n)
     expect(s.semContagem).toBe(true)
   })
@@ -235,7 +278,7 @@ describe('saldoEmMedida — DERIVADO, nunca um campo (regra 11)', () => {
      * somando, a contagem física — que é a única medida real da prateleira —
      * viraria mais um palpite entre outros.
      */
-    const s = saldoEmMedida(
+    const s = saldoDerivado(
       [
         mov('entrada', 10_000n, '2026-01-05'),
         mov('contagem', 4_000n, '2026-02-01'),
@@ -255,8 +298,8 @@ describe('saldoEmMedida — DERIVADO, nunca um campo (regra 11)', () => {
       mov('entrada', 2_000n, '2026-02-10'),
       mov('contagem', 4_000n, '2026-02-01'),
     ]
-    expect(saldoEmMedida(linhas, 'ampola').saldo.milesimos).toBe(5_000n)
-    expect(saldoEmMedida([...linhas].reverse(), 'ampola').saldo.milesimos).toBe(5_000n)
+    expect(saldoDerivado(linhas, 'ampola').saldo.milesimos).toBe(5_000n)
+    expect(saldoDerivado([...linhas].reverse(), 'ampola').saldo.milesimos).toBe(5_000n)
   })
 
   it('CONTAGEM e ENTRADA no MESMO instante: a `sequencia` decide, sempre igual', () => {
@@ -276,31 +319,31 @@ describe('saldoEmMedida — DERIVADO, nunca um campo (regra 11)', () => {
     const entrada = { ...mov('entrada', 2_000n, '2026-02-01'), em: INSTANTE, sequencia: 11n }
 
     // A entrada foi gravada DEPOIS da contagem: ela conta.
-    expect(saldoEmMedida([contagem, entrada], 'ampola').saldo.milesimos).toBe(6_000n)
+    expect(saldoDerivado([contagem, entrada], 'ampola').saldo.milesimos).toBe(6_000n)
     // E a ordem em que as linhas chegam da consulta não muda nada.
-    expect(saldoEmMedida([entrada, contagem], 'ampola').saldo.milesimos).toBe(6_000n)
+    expect(saldoDerivado([entrada, contagem], 'ampola').saldo.milesimos).toBe(6_000n)
 
     // Invertida a sequência, a contagem é a última e a entrada é anterior a
     // ela — logo NÃO conta. É o mesmo dado, outra ordem de gravação.
     const antes = { ...entrada, sequencia: 9n }
-    expect(saldoEmMedida([contagem, antes], 'ampola').saldo.milesimos).toBe(4_000n)
-    expect(saldoEmMedida([antes, contagem], 'ampola').saldo.milesimos).toBe(4_000n)
+    expect(saldoDerivado([contagem, antes], 'ampola').saldo.milesimos).toBe(4_000n)
+    expect(saldoDerivado([antes, contagem], 'ampola').saldo.milesimos).toBe(4_000n)
   })
 
   it('DUAS contagens no mesmo dia: vale a de `em` mais recente', () => {
     const a = mov('contagem', 4_000n, '2026-02-01')
     const b = { ...mov('contagem', 9_000n, '2026-02-01'), em: '2026-02-01T18:00:00.000Z' }
-    expect(saldoEmMedida([a, b], 'ampola').saldo.milesimos).toBe(9_000n)
-    expect(saldoEmMedida([b, a], 'ampola').saldo.milesimos).toBe(9_000n)
+    expect(saldoDerivado([a, b], 'ampola').saldo.milesimos).toBe(9_000n)
+    expect(saldoDerivado([b, a], 'ampola').saldo.milesimos).toBe(9_000n)
   })
 
   it('o ajuste soma com o SINAL que está gravado — os dois sentidos', () => {
     expect(
-      saldoEmMedida([mov('contagem', 5_000n, '2026-02-01'), mov('ajuste', -500n, '2026-02-02')], 'ampola')
+      saldoDerivado([mov('contagem', 5_000n, '2026-02-01'), mov('ajuste', -500n, '2026-02-02')], 'ampola')
         .saldo.milesimos,
     ).toBe(4_500n)
     expect(
-      saldoEmMedida([mov('contagem', 5_000n, '2026-02-01'), mov('ajuste', 500n, '2026-02-02')], 'ampola')
+      saldoDerivado([mov('contagem', 5_000n, '2026-02-01'), mov('ajuste', 500n, '2026-02-02')], 'ampola')
         .saldo.milesimos,
     ).toBe(5_500n)
   })
@@ -314,7 +357,7 @@ describe('saldoEmMedida — DERIVADO, nunca um campo (regra 11)', () => {
      * zero esconde o incidente exatamente onde ele seria visto, e é o mesmo
      * erro que o clamp do `Saldo em aberto` cometia antes do crédito.
      */
-    const s = saldoEmMedida(
+    const s = saldoDerivado(
       [mov('contagem', 1_000n, '2026-02-01'), mov('consumo', -3_000n, '2026-02-02')],
       'ampola',
     )
@@ -325,7 +368,7 @@ describe('saldoEmMedida — DERIVADO, nunca um campo (regra 11)', () => {
   it('a COMPENSAÇÃO devolve o saldo ao ponto inicial, somando como qualquer linha', () => {
     const consumo = mov('consumo', -500n, '2026-02-02', '2027-03-31')
     const descarte = mov('descarte', -500n, '2026-02-02', '2027-03-31')
-    const s = saldoEmMedida(
+    const s = saldoDerivado(
       [
         mov('contagem', 4_000n, '2026-02-01', '2027-03-31'),
         consumo,
@@ -405,24 +448,5 @@ describe('sinalDoTipo — o sinal é do TIPO, nunca um campo livre', () => {
     // `ajuste` é o único dos dois sentidos, e por isso ele é `null`: quem o
     // grava carrega o sinal no próprio valor.
     expect(sinalDoTipo('ajuste')).toBeNull()
-  })
-})
-
-describe('deMedidaParaExibicao', () => {
-  it('ampola vira mg e caixa pelos fatores do cadastro', () => {
-    expect(exigir(deMedidaParaExibicao(ampola(1_500n), FRASCO, 'uso')).formatar()).toBe('7,5 mg')
-    expect(exigir(deMedidaParaExibicao(ampola(8_000n), FRASCO, 'compra')).formatar()).toBe('2 caixa')
-  })
-
-  it('item que não declarou a unidade devolve ERRO, não um palpite', () => {
-    expect(ehErro(deMedidaParaExibicao(Quantidade.deMilesimos(1_000n, 'un.'), SERINGA, 'uso'))).toBe(
-      true,
-    )
-  })
-
-  it('o resultado é exatamente reversível por `paraMedida`', () => {
-    const emUso = exigir(deMedidaParaExibicao(ampola(2_500n), FRASCO, 'uso'))
-    expect(ehOk(paraMedida(emUso, FRASCO))).toBe(true)
-    expect(exigir(paraMedida(emUso, FRASCO)).milesimos).toBe(2_500n)
   })
 })

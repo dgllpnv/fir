@@ -90,10 +90,11 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await limparProgramas(c)
-  // Estado inicial: 10 ampolas contadas antes da sessão.
+  // Estado inicial: 10 ampolas contadas antes da sessão. Gravadas em mg, a
+  // unidade do saldo (ADR 2026-12-13): 10 × 5.000 milésimos de mg.
   await c.migrate.query(
     `INSERT INTO movimentos_de_estoque (clinica_id, item_id, tipo, milesimos, dia)
-     VALUES ($1, $2, 'contagem', 10000, '2026-10-19')`,
+     VALUES ($1, $2, 'contagem', 50000, '2026-10-19')`,
     [c.clinica, AMPOLA],
   )
 })

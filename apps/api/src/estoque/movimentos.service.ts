@@ -1,10 +1,15 @@
-import type { ListaDeMovimentos, MovimentoNaLista, RegistrarMovimento } from '@fir/contracts'
+import type {
+  ListaDeMovimentos,
+  MovimentoNaLista,
+  RegistrarMovimento,
+  RegistrarUsoEmPaciente,
+} from '@fir/contracts'
 import {
   Quantidade,
   type TipoDeMovimento,
   baixaDoItem,
   ehErro,
-  paraMedida,
+  paraSaldo,
   sinalDoTipo,
 } from '@fir/domain'
 import {
@@ -12,6 +17,7 @@ import {
   Injectable,
   UnprocessableEntityException,
 } from '@nestjs/common'
+import type pg from 'pg'
 import { pessoaDoAtor, type Ator, type PessoaId } from '../banco/ator'
 import { BancoService } from '../banco/banco.service'
 import type { ClinicaId } from '../banco/clinica-id'
@@ -22,7 +28,7 @@ import {
   gravarMovimento,
   itemParaEscrita,
   loteParaSaida,
-  quantidadeNaSaida,
+  movimentoParaSaida,
 } from './movimentos.repositorio'
 
 /**
@@ -79,7 +85,7 @@ export class MovimentosService {
   async listar(ctx: Contexto, limite: number): Promise<ListaDeMovimentos> {
     return this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
       const r = await c.query<LinhaDaLista>(
-        `SELECT m.id, m.item_id, i.nome AS item_nome, i.medida, m.tipo,
+        `SELECT m.id, m.item_id, i.nome AS item_nome, i.medida, i.unid_uso, i.fator_uso::text AS fator_uso, m.tipo,
                 m.milesimos::text AS milesimos,
                 to_char(m.dia, 'YYYY-MM-DD') AS dia, m.em,
                 to_char(m.lote, 'YYYY-MM-DD') AS lote,
@@ -106,6 +112,58 @@ export class MovimentosService {
    * sem nenhum erro na tela.
    */
   async registrar(ctx: Contexto, d: RegistrarMovimento): Promise<ListaDeMovimentos> {
+    this.exigirDiaQueJaChegou(ctx, d.dia)
+    return this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) =>
+      this.lerCriados(c, await this.gravarNaTransacao(c, ctx, d)),
+    )
+  }
+
+  /**
+   * **USO EM PACIENTE, com vários itens de uma vez** (ADR 2026-12-13, pedido
+   * da clínica): a paciente, o dia e a observação uma vez só, e uma linha por
+   * item aplicado. O protótipo registra um item por vez.
+   *
+   * **Uma transação só**, e cada linha passa pelo MESMO `gravarNaTransacao`
+   * do consumo avulso: conversão, lote FIFO e sobra de frasco não ganham uma
+   * segunda versão aqui. Se uma linha é recusada, nenhuma é gravada, porque
+   * metade do atendimento lançada é a ficha da paciente dizendo que ela recebeu
+   * só parte do que recebeu.
+   */
+  async registrarUso(ctx: Contexto, d: RegistrarUsoEmPaciente): Promise<ListaDeMovimentos> {
+    this.exigirDiaQueJaChegou(ctx, d.dia)
+    return this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
+      const criados: string[] = []
+      for (const linha of d.itens) {
+        const consumo: RegistrarMovimento = {
+          tipo: 'consumo',
+          itemId: linha.itemId,
+          quantidade: linha.quantidade,
+          unidade: linha.unidade,
+          lote: linha.lote ?? null,
+          dia: d.dia,
+          obs: d.obs,
+          pacienteId: d.pacienteId,
+          procedimentoId: d.procedimentoId ?? null,
+          aplicadoPorId: d.aplicadoPorId ?? null,
+        }
+        try {
+          criados.push(...(await this.gravarNaTransacao(c, ctx, consumo)))
+        } catch (e) {
+          // A frase do domínio não diz de qual linha ela é; com vários itens na
+          // tela, o nome do item é o que permite achar o erro.
+          if (!(e instanceof UnprocessableEntityException)) throw e
+          const nome = await c.query<{ nome: string }>('SELECT nome FROM itens_de_estoque WHERE id = $1', [
+            linha.itemId,
+          ])
+          const prefixo = nome.rows[0] === undefined ? '' : `${nome.rows[0].nome}: `
+          throw new UnprocessableEntityException(prefixo + e.message)
+        }
+      }
+      return this.lerCriados(c, criados)
+    })
+  }
+
+  private exigirDiaQueJaChegou(ctx: Contexto, dia: string): void {
     const hoje = diaDaClinica(this.relogio, ctx.fuso)
     /**
      * **DATA FUTURA É RECUSADA, com o dia do SERVIDOR** (regra 24).
@@ -115,106 +173,112 @@ export class MovimentosService {
      * estoque passa a ter movimento no futuro — que a análise de período conta
      * no mês errado.
      */
-    if (d.dia > hoje) {
+    if (dia > hoje) {
       throw new UnprocessableEntityException(
         'A data do movimento não pode ser no futuro. Hoje, nesta clínica, é ' + hoje + '.',
       )
     }
+  }
 
-    return this.banco.naClinica(ctx.clinicaId, ctx.ator, async (c) => {
-      const item = await itemParaEscrita(c, d.itemId)
+  /** Grava UM movimento (dois, no consumo com sobra) na transação aberta. */
+  private async gravarNaTransacao(c: pg.PoolClient, ctx: Contexto, d: RegistrarMovimento): Promise<string[]> {
+    const item = await itemParaEscrita(c, d.itemId)
 
-      // A CONVERSÃO, pelo cadastro. Unidade não declarada é 422 com a frase do
-      // domínio, que já manda conferir as unidades do item.
-      const emMedida = paraMedida(Quantidade.deMilesimos(d.quantidade, d.unidade), item)
-      if (ehErro(emMedida)) throw de422(emMedida.erro)
+    // A CONVERSÃO, pelo cadastro. Unidade não declarada é 422 com a frase do
+    // domínio, que já manda conferir as unidades do item.
+    // Para a UNIDADE DO SALDO, a menor do item (ADR 2026-12-13): 2,5 mg de um
+    // frasco de 60 mg é exato.
+    const noSaldo = paraSaldo(Quantidade.deMilesimos(d.quantidade, d.unidade), item)
+    if (ehErro(noSaldo)) throw de422(noSaldo.erro)
 
-      const lote = await this.loteDoMovimento(c, item, d)
-      const criados: string[] = []
+    const lote = await this.loteDoMovimento(c, item, d)
+    const criados: string[] = []
 
-      if (d.tipo === 'consumo') {
-        /**
-         * **O MESMO `baixaDoItem` da baixa automática.** Dois movimentos quando
-         * o item não aproveita sobra, um quando aproveita — e a conta de qual
-         * dos dois casos é este mora no domínio, num lugar só.
-         */
-        const b = baixaDoItem(Quantidade.deMilesimos(d.quantidade, d.unidade), item)
-        if (ehErro(b)) throw de422(b.erro)
+    if (d.tipo === 'consumo') {
+      /**
+       * **O MESMO `baixaDoItem` da baixa automática.** Dois movimentos quando
+       * o item não aproveita sobra, um quando aproveita — e a conta de qual
+       * dos dois casos é este mora no domínio, num lugar só.
+       */
+      const b = baixaDoItem(Quantidade.deMilesimos(d.quantidade, d.unidade), item)
+      if (ehErro(b)) throw de422(b.erro)
 
+      criados.push(
+        (
+          await gravarMovimento(c, {
+            clinicaId: ctx.clinicaId,
+            itemId: item.id,
+            tipo: 'consumo',
+            milesimos: -b.valor.consumo.milesimos,
+            dia: d.dia,
+            lote,
+            obs: d.obs,
+            pacienteId: d.pacienteId,
+            procedimentoId: d.procedimentoId ?? null,
+            aplicadoPorId: d.aplicadoPorId ?? pessoaDoAtor(ctx.ator),
+            criadoPor: pessoaDoAtor(ctx.ator),
+          })
+        ).id,
+      )
+
+      if (b.valor.descarte !== null) {
         criados.push(
           (
             await gravarMovimento(c, {
               clinicaId: ctx.clinicaId,
               itemId: item.id,
-              tipo: 'consumo',
-              milesimos: -b.valor.consumo.milesimos,
+              tipo: 'descarte',
+              milesimos: -b.valor.descarte.milesimos,
               dia: d.dia,
+              // MESMO LOTE do consumo: a sobra é do frasco que foi aberto.
               lote,
-              obs: d.obs,
-              pacienteId: d.pacienteId,
-              procedimentoId: d.procedimentoId ?? null,
-              aplicadoPorId: d.aplicadoPorId ?? pessoaDoAtor(ctx.ator),
-              criadoPor: pessoaDoAtor(ctx.ator),
-            })
-          ).id,
-        )
-
-        if (b.valor.descarte !== null) {
-          criados.push(
-            (
-              await gravarMovimento(c, {
-                clinicaId: ctx.clinicaId,
-                itemId: item.id,
-                tipo: 'descarte',
-                milesimos: -b.valor.descarte.milesimos,
-                dia: d.dia,
-                // MESMO LOTE do consumo: a sobra é do frasco que foi aberto.
-                lote,
-                motivo: 'Sobra de frasco aberto',
-                obs: d.obs,
-                criadoPor: pessoaDoAtor(ctx.ator),
-              })
-            ).id,
-          )
-        }
-      } else {
-        const sinal =
-          d.tipo === 'ajuste' ? SINAL_DO_AJUSTE[d.sentido] : BigInt(sinalDoTipo(d.tipo) ?? 0)
-        criados.push(
-          (
-            await gravarMovimento(c, {
-              clinicaId: ctx.clinicaId,
-              itemId: item.id,
-              tipo: d.tipo,
-              // `contagem` tem sinal 0 e é um PONTO DE PARTIDA, não um delta:
-              // ela grava a quantidade contada como está.
-              milesimos: d.tipo === 'contagem' ? emMedida.valor.milesimos : sinal * emMedida.valor.milesimos,
-              dia: d.dia,
-              lote,
-              custo: d.tipo === 'entrada' ? (d.custo ?? null) : null,
-              motivo: 'motivo' in d ? d.motivo : '',
+              motivo: 'Sobra de frasco aberto',
               obs: d.obs,
               criadoPor: pessoaDoAtor(ctx.ator),
             })
           ).id,
         )
       }
-
-      const r = await c.query<LinhaDaLista>(
-        `SELECT m.id, m.item_id, i.nome AS item_nome, i.medida, m.tipo,
-                m.milesimos::text AS milesimos,
-                to_char(m.dia, 'YYYY-MM-DD') AS dia, m.em,
-                to_char(m.lote, 'YYYY-MM-DD') AS lote,
-                m.custo::text AS custo, m.motivo, m.obs, m.paciente_id,
-                (m.compensa_id IS NOT NULL) AS compensa, false AS compensada
-           FROM movimentos_de_estoque m
-           JOIN itens_de_estoque i ON i.id = m.item_id
-          WHERE m.id = ANY($1::uuid[])
-          ORDER BY m.sequencia`,
-        [criados],
+    } else {
+      const sinal =
+        d.tipo === 'ajuste' ? SINAL_DO_AJUSTE[d.sentido] : BigInt(sinalDoTipo(d.tipo) ?? 0)
+      criados.push(
+        (
+          await gravarMovimento(c, {
+            clinicaId: ctx.clinicaId,
+            itemId: item.id,
+            tipo: d.tipo,
+            // `contagem` tem sinal 0 e é um PONTO DE PARTIDA, não um delta:
+            // ela grava a quantidade contada como está.
+            milesimos: d.tipo === 'contagem' ? noSaldo.valor.milesimos : sinal * noSaldo.valor.milesimos,
+            dia: d.dia,
+            lote,
+            custo: d.tipo === 'entrada' ? (d.custo ?? null) : null,
+            motivo: 'motivo' in d ? d.motivo : '',
+            obs: d.obs,
+            criadoPor: pessoaDoAtor(ctx.ator),
+          })
+        ).id,
       )
-      return { movimentos: r.rows.map(paraSaida) }
-    })
+    }
+    return criados
+  }
+
+  private async lerCriados(c: pg.PoolClient, criados: string[]): Promise<ListaDeMovimentos> {
+    const r = await c.query<LinhaDaLista>(
+      `SELECT m.id, m.item_id, i.nome AS item_nome, i.medida, i.unid_uso, i.fator_uso::text AS fator_uso, m.tipo,
+              m.milesimos::text AS milesimos,
+              to_char(m.dia, 'YYYY-MM-DD') AS dia, m.em,
+              to_char(m.lote, 'YYYY-MM-DD') AS lote,
+              m.custo::text AS custo, m.motivo, m.obs, m.paciente_id,
+              (m.compensa_id IS NOT NULL) AS compensa, false AS compensada
+         FROM movimentos_de_estoque m
+         JOIN itens_de_estoque i ON i.id = m.item_id
+        WHERE m.id = ANY($1::uuid[])
+        ORDER BY m.sequencia`,
+      [criados],
+    )
+    return { movimentos: r.rows.map(paraSaida) }
   }
 
   /**
@@ -268,6 +332,8 @@ type LinhaDaLista = {
   item_id: string
   item_nome: string
   medida: string
+  unid_uso: string | null
+  fator_uso: string | null
   tipo: string
   milesimos: string
   dia: string
@@ -286,7 +352,7 @@ const paraSaida = (l: LinhaDaLista): MovimentoNaLista => ({
   itemId: l.item_id,
   itemNome: l.item_nome,
   tipo: l.tipo as TipoDeMovimento,
-  quantidade: quantidadeNaSaida(Quantidade.deMilesimos(BigInt(l.milesimos), l.medida)),
+  quantidade: movimentoParaSaida(BigInt(l.milesimos), l),
   dia: l.dia,
   em: l.em.toISOString(),
   lote: l.lote,
