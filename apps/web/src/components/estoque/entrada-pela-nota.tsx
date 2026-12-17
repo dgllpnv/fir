@@ -54,8 +54,23 @@ export function EntradaPelaNota({
   async function ler(arquivo: File): Promise<void> {
     setErro(null)
     setOcupado(true)
+    // Duas falhas antes do servidor, e cada uma tem um remédio diferente.
+    // Medido em produção (2026-12-17): uma NF-e deu "Não consegui ler o
+    // arquivo" e o pedido nunca chegou ao servidor — o navegador não abriu o
+    // arquivo. Acontece com arquivo dentro de .zip ou que só existe na nuvem
+    // (OneDrive/Drive sem cópia no computador).
+    let xml: string
     try {
-      const xml = await arquivo.text()
+      xml = await arquivo.text()
+    } catch {
+      setErro(
+        'O computador não deixou abrir este arquivo. Se ele estiver dentro de um .zip, ' +
+          'extraia antes; se estiver no OneDrive ou no Drive, baixe para o computador e tente de novo.',
+      )
+      setOcupado(false)
+      return
+    }
+    try {
       const r = await chamar<NotaLida>('v1/estoque/notas/ler', {
         method: 'POST',
         body: JSON.stringify({ xml }),
@@ -63,7 +78,11 @@ export function EntradaPelaNota({
       setLida(r)
       setLinhas(r.linhas.map((l) => ({ ...l, fatorDigitado: textoDeMilesimos(l.fator) })))
     } catch (e) {
-      setErro(e instanceof ErroDaApi ? e.message : 'Não consegui ler o arquivo.')
+      setErro(
+        e instanceof ErroDaApi
+          ? e.message
+          : 'Não consegui enviar a nota ao sistema. Confira a internet e tente de novo.',
+      )
     } finally {
       setOcupado(false)
     }

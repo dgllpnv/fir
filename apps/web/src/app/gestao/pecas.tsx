@@ -186,6 +186,7 @@ const SECOES: readonly { href: string; rotulo: string }[] = [
   { href: '/gestao/grupos', rotulo: 'Grupos' },
   { href: '/gestao/usuarios-gestao', rotulo: 'Usuários de gestão' },
   { href: '/gestao/atividades', rotulo: 'Atividades' },
+  { href: '/gestao/bloqueios', rotulo: 'Bloqueios' },
 ]
 
 export function NavDoPainel({ atual }: { atual: string }) {

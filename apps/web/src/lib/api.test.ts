@@ -6,6 +6,7 @@ import {
   CAMINHO_TROCAR_SENHA_DO_PORTAL,
   chamar,
   ErroDaApi,
+  EVENTO_USO_AUTOMATIZADO,
 } from './api'
 
 /**
@@ -96,6 +97,30 @@ describe('chamar', () => {
     )
     await expect(chamar('v1/hoje')).rejects.toThrow(ErroDaApi)
     expect(ida).toEqual([CAMINHO_TROCAR_SENHA])
+  })
+
+  it('429 USO_AUTOMATIZADO avisa na tela (evento) e no Console, com a frase do servidor', async () => {
+    const frase = 'Por questões de segurança, o uso de scripts e similares é restrito.'
+    const eventos: string[] = []
+    vi.stubGlobal('window', {
+      location: { assign: () => undefined },
+      dispatchEvent: (e: CustomEvent<string>) => {
+        eventos.push(`${e.type}|${e.detail}`)
+        return true
+      },
+    })
+    const consoleAviso = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve({
+        ok: false,
+        status: 429,
+        json: async () => ({ message: frase, codigo: 'USO_AUTOMATIZADO' }),
+      } as unknown as Response),
+    )
+    await expect(chamar('v1/tarefas', { method: 'POST', body: '{}' })).rejects.toThrow(frase)
+    expect(eventos).toEqual([`${EVENTO_USO_AUTOMATIZADO}|${frase}`])
+    expect(consoleAviso).toHaveBeenCalledWith(`[Firmare] ${frase}`)
+    consoleAviso.mockRestore()
   })
 
   it('409 SENHA_PROVISORIA_OPERADOR desvia para a troca de senha DO PAINEL', async () => {

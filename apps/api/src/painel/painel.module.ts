@@ -11,6 +11,7 @@ import {
   MAX_PAINEL_POR_ORIGEM,
 } from './limite-do-painel'
 import { PainelAtividadesController } from './painel-atividades.controller'
+import { PainelBloqueiosController } from './painel-bloqueios.controller'
 import { PainelAtividadesService } from './painel-atividades.service'
 import { PainelCarteiraController } from './painel-carteira.controller'
 import { PainelCarteiraService } from './painel-carteira.service'
@@ -49,6 +50,7 @@ import {
     PainelClinicasController,
     PainelCarteiraController,
     PainelAtividadesController,
+    PainelBloqueiosController,
     IntegracoesNoPainelController,
   ],
   providers: [

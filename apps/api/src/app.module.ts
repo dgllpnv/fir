@@ -6,6 +6,7 @@ import { UuidCanonicoPipe } from './comum/uuid-canonico.pipe'
 import { AuditoriaModule } from './auditoria/auditoria.module'
 import { AutenticacaoModule } from './autenticacao/autenticacao.module'
 import { SenhaProvisoriaGuard } from './autenticacao/senha-provisoria.guard'
+import { AutomacaoGuard } from './seguranca/automacao.guard'
 import { SessaoGuard } from './autenticacao/sessao.guard'
 import { AutorizacaoGuard } from './autorizacao/autorizacao.guard'
 import { BancoModule } from './banco/banco.module'
@@ -140,6 +141,9 @@ import { TarefasModule } from './tarefas/tarefas.module'
     // redirecionaria. "Termine isto primeiro" é precondição da sessão, não
     // resposta à pergunta "você pode?".
     { provide: APP_GUARD, useClass: SenhaProvisoriaGuard },
+    // ANTES da autorização: a escrita que seria 403 também conta — um script
+    // batendo em rota proibida é o mesmo script (`seguranca/automacao.guard.ts`).
+    { provide: APP_GUARD, useClass: AutomacaoGuard },
     { provide: APP_GUARD, useClass: AutorizacaoGuard },
     // Global de propósito: a redação não é opcional por rota.
     //

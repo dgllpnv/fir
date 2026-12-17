@@ -51,6 +51,12 @@ export const CAMINHO_TROCAR_SENHA_DO_PAINEL = '/gestao/trocar-senha'
 export const CAMINHO_TROCAR_SENHA_DA_CARTEIRA = '/carteira/trocar-senha'
 export const CAMINHO_TROCAR_SENHA_DO_PORTAL = '/portal/trocar-senha'
 
+/** Os códigos do detector de automação (`apps/api/src/seguranca`). */
+export const CODIGO_USO_AUTOMATIZADO = 'USO_AUTOMATIZADO'
+export const CODIGO_IP_RESTRITO = 'IP_RESTRITO'
+/** O evento que `AvisoDeAutomacao` escuta; `detail` é a frase do servidor. */
+export const EVENTO_USO_AUTOMATIZADO = 'firmare:uso-automatizado'
+
 export async function chamar<T>(caminho: string, opcoes: RequestInit = {}): Promise<T> {
   /**
    * `content-type: application/json` só quando HÁ corpo.
@@ -113,6 +119,17 @@ export async function chamar<T>(caminho: string, opcoes: RequestInit = {}): Prom
     }
     if (corpo.codigo === 'SENHA_PROVISORIA_PORTAL' && typeof window !== 'undefined') {
       window.location.assign(CAMINHO_TROCAR_SENHA_DO_PORTAL)
+    }
+    // USO AUTOMATIZADO (`apps/api/src/seguranca`): o aviso aparece fixo na
+    // tela, qualquer que seja a tela, e TAMBÉM no Console — é lá que olha
+    // quem roda um script no navegador.
+    if (
+      (corpo.codigo === CODIGO_USO_AUTOMATIZADO || corpo.codigo === CODIGO_IP_RESTRITO) &&
+      typeof window !== 'undefined'
+    ) {
+      const aviso = corpo.message ?? 'Por questões de segurança, o uso de scripts e similares é restrito.'
+      console.warn(`[Firmare] ${aviso}`)
+      window.dispatchEvent(new CustomEvent<string>(EVENTO_USO_AUTOMATIZADO, { detail: aviso }))
     }
     throw new ErroDaApi(
       r.status,

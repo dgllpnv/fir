@@ -153,6 +153,22 @@ describe('LeitorDeNotaXml — o XML da NF-e', () => {
     }
   })
 
+  it('NFS-e (nota de SERVIÇO, ex. farmácia de manipulação) é reconhecida e explicada', () => {
+    // Forma do padrão ABRASF/GISS que chegou de uma clínica: sem produto, sem
+    // quantidade, só a discriminação do serviço.
+    const nfse =
+      '<?xml version="1.0" encoding="UTF-8"?><CompNfse xmlns="http://www.giss.com.br/tipos-v2_04.xsd">' +
+      '<Nfse versao="2.00"><InfNfse Id="1"><Numero>152684</Numero><Servico><Discriminacao>' +
+      'MANIPULACAO DE FORMULAS MAGISTRAIS</Discriminacao></Servico></InfNfse></Nfse></CompNfse>'
+    const r = leitor.ler(nfse)
+    expect(ehErro(r)).toBe(true)
+    if (ehErro(r)) {
+      expect(r.erro.codigo).toBe('NotaIlegivel')
+      expect(r.erro.mensagem).toContain('NFS-e')
+      expect(r.erro.mensagem).toContain('Não tenho o XML')
+    }
+  })
+
   it('XML quebrado devolve ERRO, nunca uma árvore pela metade', () => {
     expect(ehErro(leitor.ler('<infNFe><det>'))).toBe(true)
     expect(ehErro(leitor.ler('não é xml'))).toBe(true)

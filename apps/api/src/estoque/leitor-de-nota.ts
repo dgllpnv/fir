@@ -139,6 +139,24 @@ export class LeitorDeNotaXml extends LeitorDeNota {
     }
 
     const inf = primeiro(raiz, 'infNFe')
+    // NFS-e é nota de SERVIÇO (a farmácia de manipulação emite assim): não
+    // traz produto, quantidade nem lote — só a discriminação do serviço. Não
+    // há o que ler para o estoque, e a recepção precisa saber o caminho:
+    // lançar a nota digitada. `CompNfse`/`InfNfse` é o padrão ABRASF (GISS e
+    // a maioria das prefeituras); `infNFSe` é o da NFS-e nacional.
+    if (
+      inf === null &&
+      ['CompNfse', 'Nfse', 'InfNfse', 'NFSe', 'infNFSe'].some((n) => primeiro(raiz, n) !== null)
+    ) {
+      return erro(
+        erroDe(
+          'NotaIlegivel',
+          'Este XML é de NFS-e (nota de serviço, comum em farmácia de manipulação). ' +
+            'Ela não traz a lista de produtos com quantidade e lote, então não dá para ler. ' +
+            'Use "Não tenho o XML" e lance os itens à mão.',
+        ),
+      )
+    }
     if (inf === null) {
       return erro(
         erroDe(

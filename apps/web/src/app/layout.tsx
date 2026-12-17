@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { Cormorant_Garamond, Inter, Lora } from 'next/font/google'
 import type { ReactNode } from 'react'
 import './globals.css'
+import { AvisoDeAutomacao } from '@/components/aviso-de-automacao'
 import { SCRIPT_DO_TEMA } from '@/lib/tema'
 
 export const metadata: Metadata = { title: 'FIR Clinic' }
@@ -46,7 +47,10 @@ export default function RaizLayout({ children }: { children: ReactNode }) {
             dia todo, isso é o dia todo. */}
         <script dangerouslySetInnerHTML={{ __html: SCRIPT_DO_TEMA }} />
       </head>
-      <body>{children}</body>
+      <body>
+        <AvisoDeAutomacao />
+        {children}
+      </body>
     </html>
   )
 }

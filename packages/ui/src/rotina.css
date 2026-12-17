@@ -102,7 +102,11 @@
   padding: 12px 14px;
   margin-bottom: 14px;
 }
-.aniversario > div { flex: 1; min-width: 0; }
+/* Base de 240 px, não 0: com `flex: 1` (base 0) os nomes podiam encolher até
+   uma palavra por linha enquanto os "Criar tarefa · Nome" ocupavam a largura.
+   Visto em produção num dia com muitos aniversariantes (2026-12-17). Com a
+   base, os links quebram para a linha de baixo e os nomes ficam inteiros. */
+.aniversario > div { flex: 1 1 240px; min-width: 0; }
 .aniversario b { display: block; color: var(--ink); }
 
 /* ---------- chips de escopo e filtros ---------- */

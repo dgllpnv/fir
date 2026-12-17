@@ -399,3 +399,28 @@ export const AtividadesDaClinica = z.object({
   proximo: z.string().nullable(),
 })
 export type AtividadesDaClinica = z.infer<typeof AtividadesDaClinica>
+
+/**
+ * Um BLOQUEIO POR USO AUTOMATIZADO valendo agora (ADR 2026-12-17), na tela
+ * **Painel interno › Bloqueios**. `pessoa`: as alterações de uma pessoa
+ * pausadas; `ip`: as alterações de um IP inteiro restritas.
+ *
+ * O IP vem MASCARADO (`189.40.x.x`), como no log: liberar não precisa do
+ * endereço inteiro — o `id` é que identifica o bloqueio.
+ */
+export const BloqueioDeAutomacao = z.object({
+  id: Uuid,
+  tipo: z.enum(['pessoa', 'ip']),
+  /** Nome da clínica; `null` se ela não existe mais ou está desativada. */
+  clinica: z.string().nullable(),
+  /** Nome da pessoa (só `pessoa`); `null` para o suporte ou quem saiu. */
+  pessoa: z.string().nullable(),
+  /** IP mascarado (só `ip`). */
+  ip: z.string().nullable(),
+  /** Quando o bloqueio acaba sozinho (ISO). */
+  ate: z.string(),
+})
+export type BloqueioDeAutomacao = z.infer<typeof BloqueioDeAutomacao>
+
+export const BloqueiosDeAutomacao = z.object({ itens: z.array(BloqueioDeAutomacao) })
+export type BloqueiosDeAutomacao = z.infer<typeof BloqueiosDeAutomacao>

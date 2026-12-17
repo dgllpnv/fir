@@ -30,6 +30,12 @@ export default defineConfig({
       SMTP_HOST: '',
       URL_PUBLICA: '',
       MAX_ESQUECI_POR_ORIGEM: '5000',
+      // O DETECTOR DE AUTOMAÇÃO alto, pela mesma razão: o e2e escreve como um
+      // script (é um), e todo teste pararia no 31º POST. Quem mede o detector
+      // é `seguranca/automacao.e2e.test.ts`, que o reinicia com os limites
+      // reais.
+      AUTOMACAO_MAX_ESCRITAS_EM_30S: '1000000',
+      AUTOMACAO_MAX_EXCLUSOES_EM_10S: '1000000',
     },
   },
 })
