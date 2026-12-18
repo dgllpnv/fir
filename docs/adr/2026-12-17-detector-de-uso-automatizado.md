@@ -42,7 +42,15 @@ pessoa nas rotas de clínica. A lógica pura e testável fica em `detector-de-au
 
 ### Desbloqueio
 
-Pedido do dono: desbloquear tem de ser tão fácil quanto bloquear. Tela **Painel interno › Bloqueios** (`/gestao/bloqueios`, rotas `GET /v1/superadmin/bloqueios`, `POST /v1/superadmin/bloqueios/:id/liberar`, `POST /v1/superadmin/bloqueios/liberar-todos`): lista as pessoas pausadas (pelo nome) e os IPs restritos (mascarados), com a clínica e quanto falta, e um "Liberar" por linha. Liberar zera também as contagens — a pessoa volta sem a rajada herdada, e o IP volta com zero detecções. Cada liberação vai para o log da API (`Bloqueio liberado pelo painel | … operador=…`). Reiniciar a API também libera tudo.
+Pedido do dono: desbloquear tem de ser tão fácil quanto bloquear, e **fora do painel do superadmin**. É por linha de comando, no servidor:
+
+```
+docker exec firmaregestao-api-1 node desbloquear.js          # lista (id, pessoa ou IP mascarado, clínica, minutos)
+docker exec firmaregestao-api-1 node desbloquear.js <id>     # libera um
+docker exec firmaregestao-api-1 node desbloquear.js todos    # libera todos
+```
+
+Sem rota HTTP: o repositório é público, então um caminho "secreto" no código não é segredo, e rota a mais é superfície a mais. O comando grava um pedido em `/tmp/fir-desbloqueio/` e manda `SIGUSR2` ao processo da API, que responde na mesma pasta (`src/seguranca/canal-de-desbloqueio.ts`). Só quem tem `docker exec` no servidor alcança. Liberar zera também as contagens (a pessoa volta sem a rajada herdada; o IP, sem detecções) e vai para o log da API. Reiniciar a API também libera tudo.
 
 ## Consequências
 

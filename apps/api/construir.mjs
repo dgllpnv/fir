@@ -211,6 +211,17 @@ await build({
 })
 
 /**
+ * O DESBLOQUEIO do detector de uso automatizado (ADR 2026-12-17), por linha de
+ * comando: `docker exec firmaregestao-api-1 node desbloquear.js`. Ponto de
+ * entrada de deploy, nunca uma rota — ver `src/seguranca/canal-de-desbloqueio.ts`.
+ */
+await build({
+  ...comum,
+  entryPoints: ['desbloquear.ts'],
+  outfile: 'dist/desbloquear.js',
+})
+
+/**
  * O CORTE DE UMA CLÍNICA.
  *
  * Ferramenta de deploy, como o migrador: ela roda em container descartável, na
@@ -277,4 +288,4 @@ for (const [entrada, saida] of [
  *   exercitar de verdade.
  */
 
-console.log('\nAPI construída em dist/ (api.js, migrar.js, credencial.js, migrar-clinica.js, worker-agenda.js, worker-uso-diario.js, worker-cobrancas.js, worker-rotinas-internas.js, worker-anexos.js, worker-campanhas.js, worker-planilhas.js).')
+console.log('\nAPI construída em dist/ (api.js, migrar.js, credencial.js, desbloquear.js, migrar-clinica.js, worker-agenda.js, worker-uso-diario.js, worker-cobrancas.js, worker-rotinas-internas.js, worker-anexos.js, worker-campanhas.js, worker-planilhas.js).')

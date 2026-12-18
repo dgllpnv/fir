@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AppModule } from './app.module'
 import { inteiroDoAmbiente } from './comum/ambiente'
+import { abrirCanalDeDesbloqueio } from './seguranca/canal-de-desbloqueio'
 
 export async function registrarCookie(app: NestFastifyApplication): Promise<void> {
   await app.register(cookie as never)
@@ -81,5 +82,7 @@ if (ehPontoDeEntrada(process.argv[1])) {
   )
   await registrarCookie(app)
   await app.listen(PORTA, HOST)
+  // `node desbloquear.js` (dentro do container) fala com ESTE processo.
+  abrirCanalDeDesbloqueio()
   process.stdout.write(`API em http://${HOST}:${PORTA}\n`)
 }
